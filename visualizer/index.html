@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Trajectory visualizer</title>
+    <link rel="icon" href="data:," />
+    <link rel="stylesheet" href="/src/style.css" />
+  </head>
+  <body>
+    <aside>
+      <header>
+        <select id="example" aria-label="Example robot"></select>
+        <button id="open">Open files…</button>
+        <input id="files" type="file" multiple hidden accept=".json,.stl,.obj,.glb,.gltf,.step,.stp" />
+      </header>
+      <p id="error" role="alert" hidden></p>
+
+      <section>
+        <h2>Goal</h2>
+        <div id="joints"></div>
+        <div class="row">
+          <button id="plan" class="primary">Move to goal</button>
+          <button id="random">Random goal</button>
+        </div>
+        <label class="slider">Speed limit <input id="speed" type="range" min="0.05" max="1" step="0.05" value="1" /><output id="speed-out">100%</output></label>
+      </section>
+
+      <section>
+        <h2>Motion</h2>
+        <p id="status">Set a goal, then move to it.</p>
+        <div class="row">
+          <button id="play" disabled>Replay</button>
+          <input id="time" type="range" min="0" max="1" step="any" value="0" disabled aria-label="Time" />
+          <output id="time-out">0.00 s</output>
+        </div>
+        <table id="peaks" hidden></table>
+      </section>
+
+      <section>
+        <h2>Collisions</h2>
+        <div id="contacts"></div>
+        <label><input id="show-shapes" type="checkbox" checked /> Show collision shapes</label>
+      </section>
+
+      <section>
+        <h2>CAD parts</h2>
+        <p class="hint" id="cad-hint">Drop STEP, STL, OBJ or glTF files anywhere on the page.</p>
+        <div id="parts"></div>
+      </section>
+
+      <details>
+        <summary>Configuration</summary>
+        <textarea id="config" spellcheck="false" aria-label="Configuration JSON"></textarea>
+        <div class="row">
+          <button id="apply">Apply</button>
+          <button id="download">Download</button>
+        </div>
+      </details>
+    </aside>
+    <main id="view"></main>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

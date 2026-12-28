@@ -1,0 +1,78 @@
+plugins {
+    id 'java-library'
+    id 'maven-publish'
+}
+
+group = 'io.github.jkleiber'
+version = '0.1.0'
+
+repositories { mavenCentral() }
+
+dependencies {
+    testImplementation 'org.junit.jupiter:junit-jupiter:5.11.4'
+    testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
+}
+
+java {
+    sourceCompatibility = JavaVersion.VERSION_17
+    targetCompatibility = JavaVersion.VERSION_17
+    withSourcesJar()
+    withJavadocJar()
+}
+
+// The jar bundles one native library per platform under /native/<os>-<arch>.
+// The host is always built; -Proborio adds the roboRIO, and prebuilt libraries
+// for other platforms can be dropped into native/<os>-<arch>/.
+def repo = projectDir.parentFile
+def nativeOut = layout.buildDirectory.dir('native')
+
+def os = System.getProperty('os.name').toLowerCase()
+def hostOs = os.contains('win') ? 'windows' : os.contains('mac') ? 'macos' : 'linux'
+def hostArch = [amd64: 'x86_64', x86_64: 'x86_64', aarch64: 'arm64', arm64: 'arm64']
+        .getOrDefault(System.getProperty('os.arch'), System.getProperty('os.arch'))
+
+def nativeBuild = { String platform, List<String> extraArgs ->
+    def id = platform.split('-').collect { it.capitalize() }.join('')
+    def buildDir = new File(repo, "build-jni-${platform}")
+    def configure = tasks.register("configureNative${id}", Exec) {
+        commandLine(['cmake', '-S', repo, '-B', buildDir, '-DCMAKE_BUILD_TYPE=Release',
+                     '-DTRAJOPT_BUILD_TESTS=OFF', '-DTRAJOPT_BUILD_JNI=ON',
+                     "-DTRAJOPT_JAVA_HOME=${System.getProperty('java.home')}"] + extraArgs)
+    }
+    def compile = tasks.register("compileNative${id}", Exec) {
+        dependsOn configure
+        commandLine 'cmake', '--build', buildDir, '--config', 'Release', '--parallel', '--target', 'trajopt_jni'
+    }
+    tasks.register("copyNative${id}", Copy) {
+        dependsOn compile
+        from(buildDir) {
+            include '**/libtrajopt_jni.so', '**/libtrajopt_jni.dylib', '**/trajopt_jni.dll'
+            eachFile { path = name }
+            includeEmptyDirs = false
+        }
+        into nativeOut.map { it.dir("native/${platform}") }
+    }
+}
+
+def natives = [nativeBuild("${hostOs}-${hostArch}", [])]
+if (project.hasProperty('roborio')) {
+    natives << nativeBuild('linux-arm32',
+            ["-DCMAKE_TOOLCHAIN_FILE=${repo}/cmake/roborio.toolchain.cmake".toString()])
+}
+
+sourceSets.main.resources.srcDir nativeOut
+processResources {
+    dependsOn natives
+    from('native') { into 'native' }
+}
+sourcesJar { exclude 'native/**' }
+sourcesJar.dependsOn natives
+
+test {
+    useJUnitPlatform()
+    systemProperty 'examples', new File(repo, 'examples')
+}
+
+publishing {
+    publications { library(MavenPublication) { from components.java } }
+}

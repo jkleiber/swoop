@@ -1,0 +1,24 @@
+{
+  "name": "trajopt-visualizer",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "wasm": "../scripts/build-wasm.sh",
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview",
+    "test:setup": "npx --yes @puppeteer/browsers install chrome-headless-shell@stable --path ../.tools/browser",
+    "test": "node test/smoke.mjs"
+  },
+  "dependencies": {
+    "occt-import-js": "^0.0.23",
+    "three": "^0.188.0"
+  },
+  "devDependencies": {
+    "@types/three": "^0.188.0",
+    "puppeteer-core": "^26.3.0",
+    "typescript": "^7.1.2",
+    "vite": "^8.4.6"
+  }
+}

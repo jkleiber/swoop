@@ -1,0 +1,109 @@
+# trajectory-optimizer
+
+Fast, collision-free, near-minimum-time motions for robot arms made of linear and rotational
+joints. Describe the arm once in JSON, then use it from C++, Java or the browser.
+
+| Path | What it is |
+| --- | --- |
+| `core/` | C++20 planner library, tests and benchmark |
+| `java/` | Java 17 package with bundled native libraries (JNI) |
+| `visualizer/` | Browser app running the same C++ core as WebAssembly, with CAD import |
+| `bindings/` | The JNI and WebAssembly glue |
+| `examples/` | Arm configurations; format in [docs/configuration.md](docs/configuration.md) |
+
+## Core
+
+Needs CMake 3.22+ and a C++20 compiler. Eigen, nlohmann/json and GoogleTest are downloaded.
+
+```sh
+cmake -S . -B build && cmake --build build --parallel
+ctest --test-dir build --parallel 8
+./build/trajopt_bench examples/elevator_arm.json
+```
+
+```cpp
+#include "trajopt/config.hpp"
+
+trajopt::Config config = trajopt::loadConfigFile("arm.json");
+trajopt::Planner planner(config.model, config.options);
+trajopt::PlanResult result = planner.plan({.start_position = q0, .goal_position = q1});
+if (result.ok()) trajopt::State s = result.trajectory.sample(0.1);  // position, velocity, acceleration
+```
+
+To replan while moving, pass the state sampled from the current trajectory as the start.
+
+## Java
+
+```sh
+cd java
+./gradlew build                 # native library for this machine
+./gradlew build -Proborio       # also the roboRIO, using WPILib's compiler
+./gradlew publishToMavenLocal   # io.github.jkleiber:trajopt-java:0.1.0
+```
+
+`JAVA_HOME` must be a JDK 17 or newer.
+
+```java
+var planner = new TrajectoryPlanner(ArmConfig.fromFile(Path.of("arm.json")));  // once, at startup
+
+var pending = planner.planAsync(PlanRequest.of(JointState.atRest(0.0, 1.2, 0.0), 0.6, 0.4, -0.4));
+// ...in the control loop, once pending.isDone():
+PlanResult result = pending.join();
+result.trajectory().ifPresent(t -> follow(t.sample(secondsSinceStart)));
+```
+
+`ArmConfig.builder(...)` assembles a configuration in code, for changing stages, limits or collision
+rules at run time. Planning takes milliseconds or more, so keep it off the control loop with
+`planAsync`. Sampling is plain Java and cheap.
+
+## Visualizer
+
+Needs Node 22+.
+
+```sh
+./scripts/setup-emsdk.sh        # once; installs Emscripten into .tools/
+cd visualizer
+npm install
+npm run wasm                    # after any change to the C++ code
+npm run dev
+```
+
+Drop a configuration and its CAD files onto the page. STEP, STL, OBJ and glTF are supported, so any
+Onshape Part Studio export works. STEP is the best choice because it keeps units and part names.
+Each part is assigned to a stage in one of two ways:
+
+- **from its joint**: the part's origin is the joint it turns or slides on.
+- **in robot position**: the part was drawn in place on the whole robot, with every joint at zero.
+  This suits a Part Studio that contains several parts of the arm.
+
+Assignments, ignored collision pairs and fitted collision boxes are written into the configuration;
+download it to keep them.
+
+`npm run build && npm run test:setup && npm test` runs the browser test.
+
+## How planning works
+
+Each motion is a uniform cubic B-spline. The planner uses k-order Markov optimization (KOMO) with
+k = 3: every cost and constraint touches at most four consecutive control points, so each Newton step
+solves a small banded system. The timestep is optimized along with the path, which makes motions close
+to time-optimal. Velocity, acceleration and jerk limits apply to the spline's control values, so they
+hold between knots too. Motor voltage and current limits use the arm's full rigid-body dynamics.
+
+If the straight joint-space path is blocked, an RRT-Connect search supplies other starting points and
+the fastest result wins.
+
+Every plan is then checked separately before it is returned. The collision check is continuous: it
+bounds how far the arm can move between samples, so it cannot miss a thin obstacle. A plan that fails
+is never returned.
+
+Limitations:
+
+- The arm is assumed to follow the plan. Leave collision margin for tracking error.
+- Plans are locally optimal, and a blocked motion can fail although a path exists.
+- Joint friction and total battery current across motors are not modelled.
+- Obstacles are fixed when the planner is created.
+
+## Third-party software
+
+STEP import uses [occt-import-js](https://github.com/kovacsv/occt-import-js) (LGPL-2.1), loaded as a
+separate file by the visualizer only.

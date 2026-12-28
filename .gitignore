@@ -1,0 +1,8 @@
+build/
+build-*/
+.tools/
+node_modules/
+dist/
+.gradle/
+visualizer/src/wasm/
+*.class

@@ -1,0 +1,17 @@
+# Only the JDK headers are needed, so cross builds can use the host's JDK.
+set(TRAJOPT_JAVA_HOME "$ENV{JAVA_HOME}" CACHE PATH "JDK providing jni.h")
+if(NOT EXISTS "${TRAJOPT_JAVA_HOME}/include/jni.h")
+  message(FATAL_ERROR "jni.h not found; set JAVA_HOME or -DTRAJOPT_JAVA_HOME=<jdk>")
+endif()
+add_library(trajopt_jni SHARED jni.cpp)
+target_link_libraries(trajopt_jni PRIVATE trajopt)
+file(GLOB _jni_md ${TRAJOPT_JAVA_HOME}/include/*/jni_md.h)
+get_filename_component(_jni_md_dir "${_jni_md}" DIRECTORY)
+target_include_directories(trajopt_jni SYSTEM PRIVATE ${TRAJOPT_JAVA_HOME}/include ${_jni_md_dir})
+set_target_properties(trajopt_jni PROPERTIES CXX_VISIBILITY_PRESET hidden)
+if(UNIX AND NOT APPLE)
+  target_link_options(trajopt_jni PRIVATE -Wl,--exclude-libs,ALL -Wl,--no-undefined -s)
+  if(NOT CMAKE_CROSSCOMPILING)  # the roboRIO toolchain has no static runtime
+    target_link_options(trajopt_jni PRIVATE -static-libstdc++ -static-libgcc)
+  endif()
+endif()

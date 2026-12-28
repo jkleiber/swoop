@@ -1,0 +1,78 @@
+{
+  // Two-stage cascade elevator, shoulder and wrist. One motor drives both
+  // elevator stages, so the carriage "follows" the first stage.
+  "name": "Elevator arm",
+  "base": {
+    "collision": [
+      { "name": "chassis", "type": "box", "size": [0.70, 0.70, 0.12], "origin": { "xyz": [0, 0, 0.11] } },
+      { "name": "left_upright", "type": "capsule", "from": [-0.20, 0.22, 0.15], "to": [-0.20, 0.22, 0.95], "radius": 0.025 },
+      { "name": "right_upright", "type": "capsule", "from": [-0.20, -0.22, 0.15], "to": [-0.20, -0.22, 0.95], "radius": 0.025 }
+    ],
+    "visual": [{ "mesh": "base.stl" }]
+  },
+  "obstacles": [
+    { "name": "floor", "type": "box", "size": [4, 4, 0.1], "origin": { "xyz": [0, 0, -0.05] } }
+  ],
+  "stages": [
+    {
+      "name": "elevator",
+      "type": "linear",
+      "axis": [0, 0, 1],
+      "origin": { "xyz": [-0.20, 0, 0.20] },
+      "limits": { "position": [0, 0.70], "velocity": 2.0, "acceleration": 10.0 },
+      "motor": { "type": "kraken_x60", "count": 2, "gear_ratio": 6.0, "drum_radius": 0.022, "efficiency": 0.9, "stator_current": 80, "supply_current": 50 },
+      "mass": 3.0,
+      "com": [0, 0, 0.35],
+      "collision": [
+        { "name": "top_bar", "type": "capsule", "from": [0, -0.16, 0.74], "to": [0, 0.16, 0.74], "radius": 0.02 }
+      ],
+      "visual": [{ "mesh": "stage1.stl" }]
+    },
+    {
+      "name": "carriage",
+      "type": "linear",
+      "axis": [0, 0, 1],
+      "origin": { "xyz": [0, 0, 0.10] },
+      "follow": { "stage": "elevator", "ratio": 1.0 },
+      "mass": 2.0,
+      "com": [0.05, 0, 0],
+      "visual": [{ "mesh": "carriage.stl" }]
+    },
+    {
+      "name": "shoulder",
+      "type": "rotational",
+      "axis": [0, -1, 0],
+      "origin": { "xyz": [0.10, 0, 0] },
+      "limits": { "position": [-1.5, 4.5], "velocity": 6.0, "acceleration": 30.0 },
+      "motor": { "type": "kraken_x60", "gear_ratio": 45, "efficiency": 0.9, "stator_current": 80, "supply_current": 40 },
+      "mass": 2.5,
+      "com": [0.25, 0, 0],
+      "inertia": [0.01, 0.08, 0.08],
+      "collision": [
+        { "name": "tube", "type": "capsule", "from": [0, 0, 0], "to": [0.50, 0, 0], "radius": 0.035 }
+      ],
+      "visual": [{ "mesh": "arm.stl" }]
+    },
+    {
+      "name": "wrist",
+      "type": "rotational",
+      "axis": [0, -1, 0],
+      "origin": { "xyz": [0.55, 0, 0] },
+      "limits": { "position": [-2.4, 2.4], "velocity": 10.0, "acceleration": 80.0 },
+      "motor": { "type": "kraken_x44", "gear_ratio": 25, "efficiency": 0.9, "stator_current": 60, "supply_current": 30 },
+      "mass": 1.5,
+      "com": [0.10, 0, 0],
+      "inertia": [0.01, 0.01, 0.01],
+      "collision": [
+        { "name": "gripper", "type": "box", "size": [0.22, 0.26, 0.08], "origin": { "xyz": [0.13, 0, 0] } }
+      ],
+      "visual": [{ "mesh": "gripper.stl" }]
+    }
+  ],
+  "collision": {
+    "margin": 0.02,
+    "default": "all",
+    "ignore": [["base", "elevator"]],
+    "pairs": [{ "a": "wrist/gripper", "b": "world/floor", "margin": 0.03 }]
+  }
+}

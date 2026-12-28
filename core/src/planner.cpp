@@ -1,0 +1,778 @@
+#include "trajopt/planner.hpp"
+
+#include <algorithm>
+#include <chrono>
+#include <cmath>
+#include <random>
+#include <stdexcept>
+
+#include "banded.hpp"
+
+namespace trajopt {
+namespace {
+
+using Clock = std::chrono::steady_clock;
+
+constexpr double kLimitTolerance = 1e-3;      // relative, when validating limits
+constexpr double kPositionTolerance = 1e-6;   // rad or m
+constexpr double kClearanceTolerance = 1e-4;  // m
+
+// Largest unchecked motion when a pair sits right at its floor. Kept well below
+// the floor itself, so passing the check always rules out contact.
+double resolution(double floor) { return std::clamp(floor / 4, kClearanceTolerance, 2e-3); }
+
+struct MotorPoint {
+  double current, voltage, supply;
+};
+MotorPoint motorPoint(const Motor& m, double effort, double velocity) {
+  const double current = effort / (m.count * m.kt * m.gearing * m.efficiency);
+  const double voltage = current * m.resistance + velocity * m.gearing / m.kv;
+  return {current, voltage, voltage * current / m.bus_voltage};
+}
+
+struct ClearanceResult {
+  bool clear = true;
+  int pair = -1;        // closest pair relative to its floor
+  double distance = kInf;
+  double time = 0;
+  double slack = kInf;  // distance - floor at that point
+  std::vector<double> pair_slack;
+};
+
+// Continuous collision check by conservative advancement: `position(t, q)` moves
+// with |qdot| <= rate elementwise, so a pair with slack s cannot drop to its
+// floor for at least s / (rate . pairRate) seconds.
+template <class PositionFn>
+ClearanceResult checkClearance(const RobotModel& model, const std::vector<double>& floors,
+                               const VecX& rate, double duration, PositionFn&& position,
+                               bool stop_early, double min_resolution = 0) {
+  ClearanceResult out;
+  if (model.pairs.empty()) return out;
+  const int n = static_cast<int>(model.pairs.size());
+  out.pair_slack.assign(n, kInf);
+  std::vector<double> speed(n), next(n, 0.0);
+  for (int i = 0; i < n; ++i) speed[i] = model.pairRate(i).dot(rate);
+  Kinematics kin;
+  VecX q(model.numDofs());
+  double t = 0;
+  while (true) {
+    position(t, q);
+    model.forward(q, kin);
+    double t_next = kInf;
+    for (int i = 0; i < n; ++i) {
+      if (next[i] <= t || t >= duration) {
+        const double d = model.pairDistance(i, kin, floors[i] + 0.05).value;
+        const double slack = d - floors[i];
+        out.pair_slack[i] = std::min(out.pair_slack[i], slack);
+        if (slack < out.slack) out.slack = slack, out.pair = i, out.distance = d, out.time = t;
+        if (slack < -kClearanceTolerance) {
+          out.clear = false;
+          if (stop_early) return out;
+        }
+        next[i] = speed[i] > 0 ? t + std::max({slack, resolution(floors[i]), min_resolution}) / speed[i] : kInf;
+      }
+      t_next = std::min(t_next, next[i]);
+    }
+    if (t >= duration) break;
+    t = std::min(t_next, duration);
+  }
+  return out;
+}
+
+// Quick check for search only: may miss grazing contact of up to ~5 mm.
+ClearanceResult checkLine(const RobotModel& model, const std::vector<double>& floors,
+                          const VecX& a, const VecX& b) {
+  const VecX delta = b - a;
+  return checkClearance(
+      model, floors, delta.cwiseAbs(), 1.0, [&](double t, VecX& q) { q = a + t * delta; }, true,
+      /*min_resolution=*/0.01);
+}
+
+ClearanceResult checkTrajectory(const RobotModel& model, const std::vector<double>& floors,
+                                const Trajectory& traj) {
+  // The velocity spline lies in the hull of its control values.
+  const MatX& c = traj.controlPoints();
+  const VecX rate = (c.rightCols(c.cols() - 1) - c.leftCols(c.cols() - 1))
+                        .cwiseAbs()
+                        .rowwise()
+                        .maxCoeff() /
+                    std::max(traj.dt(), 1e-12);
+  return checkClearance(
+      model, floors, rate, traj.duration(),
+      [&](double t, VecX& q) { q = traj.sample(t).position; }, false);
+}
+
+Validation validateLimits(const RobotModel& model, const Trajectory& traj) {
+  const int n = model.numDofs();
+  Validation v;
+  v.position_violation = v.velocity = v.acceleration = v.jerk = v.voltage = v.stator_current =
+      v.supply_current = VecX::Zero(n);
+  Kinematics kin;
+  VecX effort;
+  constexpr int kSub = 4;
+  const bool motors = std::any_of(model.dofs.begin(), model.dofs.end(),
+                                  [](const Dof& d) { return d.motor.has_value(); });
+  const double h = traj.dt();
+  for (int k = 0; k <= traj.segments() * kSub; ++k) {
+    const State s = traj.sample(k * h / kSub);
+    if (motors) {
+      model.forward(s.position, kin);
+      model.inverseDynamics(kin, s.velocity, s.acceleration, effort);
+    }
+    for (int d = 0; d < n; ++d) {
+      const Limits& l = model.dofs[d].limits;
+      const double q = s.position[d];
+      v.position_violation[d] = std::max({v.position_violation[d], l.lower - q, q - l.upper});
+      v.velocity[d] = std::max(v.velocity[d], std::abs(s.velocity[d]) / l.velocity);
+      v.acceleration[d] = std::max(v.acceleration[d], std::abs(s.acceleration[d]) / l.acceleration);
+      if (const auto& m = model.dofs[d].motor) {
+        const MotorPoint p = motorPoint(*m, effort[d], s.velocity[d]);
+        v.voltage[d] = std::max(v.voltage[d], std::abs(p.voltage) / m->max_voltage);
+        v.stator_current[d] =
+            std::max(v.stator_current[d], std::abs(p.current) / m->max_stator_current);
+        v.supply_current[d] = std::max(v.supply_current[d], p.supply / m->max_supply_current);
+      }
+    }
+  }
+  const MatX& c = traj.controlPoints();
+  if (h > 0)
+    for (int i = 0; i < traj.segments(); ++i)
+      for (int d = 0; d < n; ++d) {
+        const double j = (c(d, i + 3) - 3 * c(d, i + 2) + 3 * c(d, i + 1) - c(d, i)) / (h * h * h);
+        v.jerk[d] = std::max(v.jerk[d], std::abs(j) / model.dofs[d].limits.jerk);
+      }
+  v.within_limits = true;
+  auto check = [&](const VecX& ratio, const char* what) {
+    int d;
+    const double r = ratio.maxCoeff(&d);
+    if (r <= 1 + kLimitTolerance || !v.within_limits) return;
+    v.within_limits = false;
+    v.message = model.dofs[d].name + " exceeds its " + what + " limit (" +
+                std::to_string(static_cast<int>(std::lround(100 * r))) + "%)";
+  };
+  int d;
+  if (v.position_violation.maxCoeff(&d) > kPositionTolerance) {
+    v.within_limits = false;
+    v.message = model.dofs[d].name + " leaves its position range";
+  }
+  check(v.velocity, "velocity");
+  check(v.acceleration, "acceleration");
+  check(v.jerk, "jerk");
+  check(v.voltage, "voltage");
+  check(v.stator_current, "stator current");
+  check(v.supply_current, "supply current");
+  return v;
+}
+
+void recordClearance(const RobotModel& model, const ClearanceResult& c, Validation& v) {
+  v.collision_free = c.clear;
+  v.min_distance = c.distance;
+  v.closest_pair = c.pair;
+  if (!c.clear && v.message.empty())
+    v.message = "clearance between " + model.pairName(c.pair) + " is too small at t = " +
+                std::to_string(c.time) + " s";
+}
+
+// Fixed boundary state. Three control points at each end are determined by it.
+struct Boundary {
+  VecX q0, v0, a0, q1, v1;
+
+  void apply(MatX& c, double h) const {
+    const int S = static_cast<int>(c.cols()) - 3;
+    c.col(0) = q0 - h * v0 + h * h / 3 * a0;
+    c.col(1) = q0 - h * h / 6 * a0;
+    c.col(2) = q0 + h * v0 + h * h / 3 * a0;
+    c.col(S) = q1 - h * v1;
+    c.col(S + 1) = q1;
+    c.col(S + 2) = q1 + h * v1;
+  }
+  // d(control point)/d(log h) for the fixed points.
+  void derivative(MatX& dc, double h) const {
+    const int S = static_cast<int>(dc.cols()) - 3;
+    dc.setZero();
+    dc.col(0) = -h * v0 + 2 * h * h / 3 * a0;
+    dc.col(1) = -h * h / 3 * a0;
+    dc.col(2) = h * v0 + 2 * h * h / 3 * a0;
+    dc.col(S) = -h * v1;
+    dc.col(S + 2) = h * v1;
+  }
+};
+
+// Augmented-Lagrangian Gauss-Newton over the free control points and u = log(h).
+class Optimizer {
+ public:
+  Optimizer(const RobotModel& model, const PlannerOptions& opt, const Boundary& boundary,
+            const std::vector<Limits>& limits, const std::vector<double>& floors,
+            Clock::time_point deadline)
+      : model_(model), opt_(opt), bc_(boundary), limits_(limits), floors_(floors), margins_(floors),
+        deadline_(deadline), n_(model.numDofs()), S_(opt.segments), nv_(n_ * (S_ - 3)),
+        sys_(nv_, 4 * n_ - 1), dc_(n_, S_ + 3), floor_(nv_) {
+    for (int i = 0; i < nv_; ++i) {
+      const double a = limits_[i % n_].upper - limits_[i % n_].lower;
+      floor_[i] = 1e-2 / (a * a);
+    }
+    motors_ = std::any_of(model.dofs.begin(), model.dofs.end(),
+                          [](const Dof& d) { return d.motor.has_value(); });
+  }
+
+  int iterations = 0;
+
+  // Improves (c, h) in place. The caller must validate the result.
+  void solve(MatX& c, double& h) {
+    double u = std::log(h);
+    u_ref_ = u;
+    mu_ = 10;
+    lambda_.clear();
+    bc_.apply(c, h);
+    double best_violation = kInf, prev_u = u, damping = 1e-4;
+    int stalled = 0;
+    std::vector<double> step;
+    MatX trial(n_, S_ + 3);
+    while (!expired()) {
+      for (int inner = 0; inner < 12 && !expired(); ++inner) {
+        const double f = evaluate(c, u, true);
+        ++iterations;
+        double du = 0;
+        while (!sys_.solve(damping, floor_, 1.0, step, du) && damping < 1e8)
+          damping = std::max(damping * 10, 1e-8);
+        double alpha = std::min(1.0, 0.7 / std::max(std::abs(du), 1e-12));
+        double slope = -sys_.rhs_corner * du;
+        for (int i = 0; i < nv_; ++i) slope -= sys_.rhs[i] * step[i];
+        double f_new = kInf;
+        bool ok = false;
+        for (int ls = 0; ls < 5; ++ls) {
+          trial = c;
+          for (int i = 0; i < nv_; ++i) trial(i % n_, 3 + i / n_) += alpha * step[i];
+          bc_.apply(trial, std::exp(u + alpha * du));
+          f_new = evaluate(trial, u + alpha * du, false);
+          if (f_new <= f + 1e-4 * alpha * slope) {
+            ok = true;
+            break;
+          }
+          // Minimizer of the parabola through f, slope and f_new.
+          const double q = -slope * alpha * alpha / (2 * (f_new - f - slope * alpha));
+          alpha = std::clamp(q, 0.1 * alpha, 0.6 * alpha);
+        }
+        if (!ok) {
+          if (damping > 1e3) break;
+          damping = std::max(damping * 30, 1e-4);
+          continue;
+        }
+        c.swap(trial);
+        u += alpha * du;
+        damping = alpha > 0.5 ? std::max(damping * 0.2, 1e-7) : damping * 2;
+        if (f - f_new < 3e-4 * (1 + std::abs(f))) break;
+      }
+      evaluate(c, u, false);
+      double violation = 0;
+      for (size_t i = 0; i < raw_.size(); ++i) {
+        violation = std::max(violation, raw_[i]);
+        lambda_[i] = std::max(0.0, lambda_[i] + mu_ * raw_[i]);
+      }
+      const double tolerance = 0.5 * opt_.limit_headroom;
+      bool widened = false;
+      if (violation < 0.1 && !model_.pairs.empty()) {
+        // Knots are nearly clear: look between them, and where the curve cuts a
+        // corner ask for correspondingly more room at the knots.
+        const auto check = checkTrajectory(model_, floors_, Trajectory(c, std::exp(u)));
+        for (size_t p = 0; p < floors_.size(); ++p) {
+          const double deficit = -check.pair_slack[p] - kClearanceTolerance;
+          if (deficit <= 0 || margins_[p] > floors_[p] + 0.1) continue;
+          margins_[p] += 1.2 * deficit + 5e-4;
+          widened = true;
+        }
+      }
+      if (!widened && violation < tolerance && std::abs(u - prev_u) < 3e-3) break;
+      if (violation > 0.4 * best_violation) mu_ = std::min(mu_ * 4, 1e4);
+      stalled = violation < tolerance || violation < 0.8 * best_violation ? 0 : stalled + 1;
+      if (stalled >= 4 && !widened) break;  // locally infeasible
+      best_violation = std::min(best_violation, violation);
+      prev_u = u;
+    }
+    // Control points inside the range keep the whole curve inside it.
+    for (int p = 3; p < S_; ++p)
+      for (int d = 0; d < n_; ++d) c(d, p) = std::clamp(c(d, p), limits_[d].lower, limits_[d].upper);
+    h = std::exp(u);
+  }
+
+ private:
+  bool expired() const {
+    return iterations >= opt_.max_iterations || Clock::now() >= deadline_;
+  }
+
+  // Sparse gradient of one scalar with respect to the decision variables.
+  struct Row {
+    int idx[64];
+    double val[64];
+    int count = 0;
+    double u = 0;
+  };
+
+  void add(Row& row, int point, int dof, double value) const {
+    if (point >= 3 && point < S_) {
+      row.idx[row.count] = (point - 3) * n_ + dof;
+      row.val[row.count++] = value;
+    } else {
+      row.u += value * dc_(dof, point);
+    }
+  }
+
+  // Adds weight * g g^T to the Hessian and -gradient * g to the right-hand side.
+  void accumulate(const Row& r, double weight, double gradient) {
+    for (int a = 0; a < r.count; ++a) {
+      const double wa = weight * r.val[a];
+      if (wa == 0) continue;
+      for (int b = 0; b < r.count; ++b)
+        if (r.idx[b] <= r.idx[a]) sys_.at(r.idx[a], r.idx[b]) += wa * r.val[b];
+      sys_.border[r.idx[a]] += wa * r.u;
+      sys_.rhs[r.idx[a]] -= gradient * r.val[a];
+    }
+    sys_.corner += weight * r.u * r.u;
+    sys_.rhs_corner -= gradient * r.u;
+  }
+
+  double evaluate(const MatX& c, double u, bool assemble) {
+    const double h = std::exp(u);
+    double f = 0;
+    if (assemble) {
+      sys_.clear();
+      bc_.derivative(dc_, h);
+    }
+    raw_.clear();
+    Row row;
+    // Inequality `value <= 0`; `build` fills the gradient if it is needed.
+    auto constrain = [&](double value, auto&& build) {
+      const size_t i = raw_.size();
+      raw_.push_back(value);
+      if (i >= lambda_.size()) lambda_.push_back(0);
+      const double s = value + lambda_[i] / mu_;
+      if (s <= 0) return;
+      f += 0.5 * mu_ * s * s;
+      if (assemble) {
+        row.count = 0;
+        row.u = 0;
+        build(row);
+        accumulate(row, mu_, mu_ * s);
+      }
+    };
+
+    const double time_cost = std::exp(u - u_ref_);
+    f += time_cost;
+    if (assemble) {
+      sys_.corner += time_cost;
+      sys_.rhs_corner -= time_cost;
+    }
+
+    const double use = 1 - opt_.limit_headroom;
+    static constexpr double kDiff[4][4] = {{1, 0, 0, 0}, {-1, 1, 0, 0}, {1, -2, 1, 0}, {-1, 3, -3, 1}};
+    for (int d = 0; d < n_; ++d) {
+      const Limits& l = limits_[d];
+      const double range = l.upper - l.lower;
+      for (int p = 3; p < S_; ++p) {
+        constrain((c(d, p) - l.upper) / range, [&](Row& r) { add(r, p, d, 1 / range); });
+        constrain((l.lower - c(d, p)) / range, [&](Row& r) { add(r, p, d, -1 / range); });
+      }
+      // Bounds on the spline's own velocity/acceleration/jerk control values,
+      // which bound the curve between knots as well as at them.
+      auto derivativeLimit = [&](int order, double limit, int first, int last) {
+        if (!std::isfinite(limit)) return;
+        const double k = 1 / (use * limit * std::pow(h, order));
+        for (int i = first; i <= last; ++i) {
+          double x = 0;
+          for (int m = 0; m <= order; ++m) x += kDiff[order][m] * c(d, i + m);
+          x *= k;
+          for (const double sign : {1.0, -1.0})
+            constrain(sign * x - 1, [&](Row& r) {
+              for (int m = 0; m <= order; ++m) add(r, i + m, d, sign * k * kDiff[order][m]);
+              r.u -= sign * order * x;
+            });
+        }
+      };
+      derivativeLimit(1, l.velocity, 2, S_ - 1);
+      derivativeLimit(2, l.acceleration, 1, S_ - 1);
+      derivativeLimit(3, l.jerk, 0, S_ - 1);
+
+      const double k = 1 / (l.acceleration * h * h);
+      for (int i = 0; i < S_; ++i) {
+        double x = 0;
+        for (int m = 0; m < 4; ++m) x += kDiff[3][m] * c(d, i + m);
+        x *= k;
+        f += 0.5 * opt_.smoothness * x * x;
+        if (assemble) {
+          row.count = 0;
+          row.u = -2 * x;
+          for (int m = 0; m < 4; ++m) add(row, i + m, d, k * kDiff[3][m]);
+          accumulate(row, opt_.smoothness, opt_.smoothness * x);
+        }
+      }
+    }
+
+    if (!motors_ && model_.pairs.empty()) return f;
+    VecX q(n_), qd(n_), qdd(n_), effort(n_), grad(n_), gq(n_), gv(n_), ga(n_);
+    Kinematics kin;
+    for (int i = 1; i < S_; ++i) {  // spline knots
+      q = (c.col(i) + 4 * c.col(i + 1) + c.col(i + 2)) / 6;
+      model_.forward(q, kin);
+      for (int p = 0; p < static_cast<int>(model_.pairs.size()); ++p) {
+        constexpr double kScale = 0.05;  // metres of violation comparable to 100% of a limit
+        const Distance dist = model_.pairDistance(p, kin, margins_[p] + kScale);
+        constrain((margins_[p] - dist.value) / kScale, [&](Row& r) {
+          grad.setZero();
+          model_.addDistanceGradient(p, kin, dist, -1 / kScale, grad);
+          for (int d = 0; d < n_; ++d) {
+            add(r, i, d, grad[d] / 6);
+            add(r, i + 1, d, grad[d] * 4 / 6);
+            add(r, i + 2, d, grad[d] / 6);
+          }
+        });
+      }
+      if (!motors_) continue;
+      qd = (c.col(i + 2) - c.col(i)) / (2 * h);
+      qdd = (c.col(i + 2) - 2 * c.col(i + 1) + c.col(i)) / (h * h);
+      model_.inverseDynamics(kin, qd, qdd, effort);
+      bool have_jacobian = false;
+      for (int d = 0; d < n_; ++d) {
+        if (!model_.dofs[d].motor) continue;
+        const Motor& m = *model_.dofs[d].motor;
+        const MotorPoint mp = motorPoint(m, effort[d], qd[d]);
+        // d(value) = di * d(current) + dv * d(voltage)
+        auto build = [&](double di, double dv) {
+          return [&, di, dv](Row& r) {
+            if (!have_jacobian) {
+              effortJacobian(q, qd, qdd, effort);
+              have_jacobian = true;
+            }
+            const double t = (di + dv * m.resistance) / (m.count * m.kt * m.gearing * m.efficiency);
+            gq = t * dq_.row(d).transpose();
+            gv = t * dv_.row(d).transpose();
+            gv[d] += dv * m.gearing / m.kv;
+            ga = t * da_.row(d).transpose();
+            for (int j = 0; j < n_; ++j) {
+              add(r, i, j, gq[j] / 6 - gv[j] / (2 * h) + ga[j] / (h * h));
+              add(r, i + 1, j, gq[j] * 4 / 6 - 2 * ga[j] / (h * h));
+              add(r, i + 2, j, gq[j] / 6 + gv[j] / (2 * h) + ga[j] / (h * h));
+            }
+            r.u -= gv.dot(qd) + 2 * ga.dot(qdd);
+          };
+        };
+        if (std::isfinite(m.max_stator_current)) {
+          const double k = 1 / (use * m.max_stator_current);
+          constrain(k * mp.current - 1, build(k, 0));
+          constrain(-k * mp.current - 1, build(-k, 0));
+        }
+        const double k = 1 / (use * m.max_voltage);
+        constrain(k * mp.voltage - 1, build(0, k));
+        constrain(-k * mp.voltage - 1, build(0, -k));
+        if (std::isfinite(m.max_supply_current)) {
+          const double s = 1 / (use * m.max_supply_current);
+          constrain(s * mp.supply - 1, build(s * mp.voltage / m.bus_voltage,
+                                             s * mp.current / m.bus_voltage));
+        }
+      }
+    }
+    return f;
+  }
+
+  void effortJacobian(const VecX& q, const VecX& qd, const VecX& qdd, const VecX& effort) {
+    constexpr double eps = 1e-6;
+    dq_.resize(n_, n_);
+    dv_.resize(n_, n_);
+    da_.resize(n_, n_);
+    Kinematics kin;
+    VecX x, out;
+    for (int j = 0; j < n_; ++j) {
+      x = q;
+      x[j] += eps;
+      model_.forward(x, kin);
+      model_.inverseDynamics(kin, qd, qdd, out);
+      dq_.col(j) = (out - effort) / eps;
+    }
+    model_.forward(q, kin);
+    for (int j = 0; j < n_; ++j) {
+      x = qd;
+      x[j] += eps;
+      model_.inverseDynamics(kin, x, qdd, out);
+      dv_.col(j) = (out - effort) / eps;
+      x = qdd;
+      x[j] += 1;  // effort is linear in acceleration
+      model_.inverseDynamics(kin, qd, x, out);
+      da_.col(j) = out - effort;
+    }
+  }
+
+  const RobotModel& model_;
+  const PlannerOptions& opt_;
+  const Boundary& bc_;
+  const std::vector<Limits>& limits_;
+  const std::vector<double>& floors_;
+  std::vector<double> margins_;  // floors plus room for motion between knots
+  Clock::time_point deadline_;
+  int n_, S_, nv_;
+  bool motors_ = false;
+  ArrowSystem sys_;
+  MatX dc_, dq_, dv_, da_;
+  std::vector<double> floor_, lambda_, raw_;
+  double mu_ = 10, u_ref_ = 0;
+};
+
+// RRT-Connect in joint space, measured in time at full speed. Returns a
+// shortcut waypoint path, or empty.
+std::vector<VecX> findPath(const RobotModel& model, const std::vector<Limits>& limits,
+                           const std::vector<double>& floors, const VecX& start, const VecX& goal,
+                           std::mt19937& rng, Clock::time_point deadline) {
+  const int n = model.numDofs();
+  VecX speed(n);
+  double extent = 0;
+  for (int d = 0; d < n; ++d) {
+    speed[d] = limits[d].velocity;
+    extent = std::max(extent, (limits[d].upper - limits[d].lower) / speed[d]);
+  }
+  const double max_step = 0.15 * extent;
+  auto metric = [&](const VecX& a, const VecX& b) {
+    return ((a - b).array() / speed.array()).abs().maxCoeff();
+  };
+  struct Tree {
+    std::vector<VecX> q;
+    std::vector<int> parent;
+  };
+  Tree trees[2] = {{{start}, {-1}}, {{goal}, {-1}}};
+  auto extend = [&](Tree& t, const VecX& target) -> int {  // 0 blocked, 1 advanced, 2 reached
+    int near = 0;
+    double best = kInf;
+    for (int i = 0; i < static_cast<int>(t.q.size()); ++i) {
+      const double m = metric(t.q[i], target);
+      if (m < best) best = m, near = i;
+    }
+    const bool reach = best <= max_step;
+    const VecX q = reach ? target : VecX(t.q[near] + (target - t.q[near]) * (max_step / best));
+    if (!checkLine(model, floors, t.q[near], q).clear) return 0;
+    t.q.push_back(q);
+    t.parent.push_back(near);
+    return reach ? 2 : 1;
+  };
+  std::uniform_real_distribution<double> unit(0, 1);
+  std::vector<VecX> path;
+  for (int iter = 0; iter < 5000 && Clock::now() < deadline && path.empty(); ++iter) {
+    Tree& a = trees[iter % 2];
+    Tree& b = trees[1 - iter % 2];
+    VecX sample(n);
+    for (int d = 0; d < n; ++d)
+      sample[d] = limits[d].lower + unit(rng) * (limits[d].upper - limits[d].lower);
+    if (!extend(a, sample)) continue;
+    const VecX target = a.q.back();
+    int r;
+    while ((r = extend(b, target)) == 1) {
+    }
+    if (r != 2) continue;
+    for (int i = static_cast<int>(trees[0].q.size()) - 1, k = -1; i >= 0 && k < 0; --i)
+      if (trees[0].q[i] == target) k = i;
+    auto trace = [](const Tree& t, int i) {
+      std::vector<VecX> out;
+      for (; i >= 0; i = t.parent[i]) out.push_back(t.q[i]);
+      return out;
+    };
+    path = trace(trees[0], static_cast<int>(trees[0].q.size()) - 1);
+    std::reverse(path.begin(), path.end());
+    const auto tail = trace(trees[1], static_cast<int>(trees[1].q.size()) - 1);
+    path.insert(path.end(), tail.begin() + 1, tail.end());
+  }
+  // Shortcut between random points on the path.
+  for (int k = 0; k < 40 && path.size() > 2 && Clock::now() < deadline; ++k) {
+    const double m = static_cast<double>(path.size() - 1);
+    double s0 = unit(rng) * m, s1 = unit(rng) * m;
+    if (s0 > s1) std::swap(s0, s1);
+    const int i0 = std::min(static_cast<int>(s0), static_cast<int>(m) - 1);
+    const int i1 = std::min(static_cast<int>(s1), static_cast<int>(m) - 1);
+    if (i0 == i1) continue;
+    const VecX a = path[i0] + (s0 - i0) * (path[i0 + 1] - path[i0]);
+    const VecX b = path[i1] + (s1 - i1) * (path[i1 + 1] - path[i1]);
+    if (!checkLine(model, floors, a, b).clear) continue;
+    path.erase(path.begin() + i0 + 1, path.begin() + i1 + 1);
+    path.insert(path.begin() + i0 + 1, {a, b});
+  }
+  return path;
+}
+
+}  // namespace
+
+Planner::Planner(RobotModel model, PlannerOptions options)
+    : model_(std::move(model)), options_(options) {
+  auto require = [](bool ok, const char* m) {
+    if (!ok) throw std::invalid_argument(m);
+  };
+  require(options_.segments >= 8 && options_.segments <= 512,
+          "planner.segments must be between 8 and 512");
+  require(options_.max_time > 0, "planner.max_time must be > 0");
+  require(options_.smoothness > 0, "planner.smoothness must be > 0");
+  require(options_.max_seeds >= 1, "planner.max_seeds must be >= 1");
+  require(options_.max_iterations >= 1, "planner.max_iterations must be >= 1");
+  require(options_.limit_headroom > 0 && options_.limit_headroom < 0.5,
+          "planner.limit_headroom must be in (0, 0.5)");
+  model_.finalize();
+  require(model_.numDofs() <= 16, "at most 16 actuated joints are supported");
+}
+
+Validation Planner::validate(const Trajectory& traj) const {
+  if (traj.empty() || traj.controlPoints().rows() != model_.numDofs() ||
+      !traj.controlPoints().allFinite()) {
+    Validation v;
+    v.message = "trajectory is empty or does not match the robot";
+    return v;
+  }
+  Validation v = validateLimits(model_, traj);
+  const std::vector<double> floors(model_.pairs.size(), 0.0);
+  recordClearance(model_, checkTrajectory(model_, floors, traj), v);
+  return v;
+}
+
+PlanResult Planner::plan(const PlanRequest& req) const {
+  const auto t0 = Clock::now();
+  const auto deadline =
+      t0 + std::chrono::duration_cast<Clock::duration>(std::chrono::duration<double>(options_.max_time));
+  const int n = model_.numDofs();
+  PlanResult result;
+  auto finish = [&](PlanStatus status, std::string message) {
+    result.status = status;
+    result.message = std::move(message);
+    result.solve_time = std::chrono::duration<double>(Clock::now() - t0).count();
+    return result;
+  };
+  auto invalid = [&](std::string m) { return finish(PlanStatus::InvalidRequest, std::move(m)); };
+
+  Boundary bc;
+  auto load = [&](const VecX& in, VecX& out, bool optional) {
+    out = in.size() == 0 && optional ? VecX::Zero(n) : in;
+    return out.size() == n && out.allFinite();
+  };
+  if (!load(req.start_position, bc.q0, false) || !load(req.start_velocity, bc.v0, true) ||
+      !load(req.start_acceleration, bc.a0, true) || !load(req.goal_position, bc.q1, false) ||
+      !load(req.goal_velocity, bc.v1, true))
+    return invalid("every state vector needs " + std::to_string(n) + " finite values");
+  if (!(req.velocity_scale > 0 && req.velocity_scale <= 1 && req.acceleration_scale > 0 &&
+        req.acceleration_scale <= 1))
+    return invalid("velocity_scale and acceleration_scale must be in (0, 1]");
+
+  std::vector<Limits> limits;
+  for (int d = 0; d < n; ++d) {
+    Limits l = model_.dofs[d].limits;
+    const std::string& name = model_.dofs[d].name;
+    // Absorb encoder noise at the ends of travel, but reject real violations.
+    const double slop = 1e-3 * (l.upper - l.lower);
+    if (bc.q1[d] < l.lower - kPositionTolerance || bc.q1[d] > l.upper + kPositionTolerance)
+      return invalid("goal position of " + name + " is outside its range");
+    if (bc.q0[d] < l.lower - slop || bc.q0[d] > l.upper + slop)
+      return invalid("start position of " + name + " is outside its range");
+    bc.q0[d] = std::clamp(bc.q0[d], l.lower, l.upper);
+    bc.q1[d] = std::clamp(bc.q1[d], l.lower, l.upper);
+    if (std::abs(bc.v0[d]) > l.velocity * (1 + kLimitTolerance) ||
+        std::abs(bc.v1[d]) > l.velocity * (1 + kLimitTolerance))
+      return invalid("start or goal velocity of " + name + " exceeds its limit");
+    if (std::abs(bc.a0[d]) > l.acceleration * (1 + kLimitTolerance))
+      return invalid("start acceleration of " + name + " exceeds its limit");
+    // Never demand less speed than the robot already has.
+    l.velocity = std::max({l.velocity * req.velocity_scale, std::abs(bc.v0[d]), std::abs(bc.v1[d])});
+    l.acceleration = std::max(l.acceleration * req.acceleration_scale, std::abs(bc.a0[d]));
+    limits.push_back(l);
+  }
+
+  // Hold each pair's margin, unless the start or goal is itself closer.
+  const int np = static_cast<int>(model_.pairs.size());
+  std::vector<double> floors(np);
+  const Kinematics k0 = model_.forward(bc.q0), k1 = model_.forward(bc.q1);
+  for (int p = 0; p < np; ++p) {
+    const double margin = model_.pairs[p].margin;
+    const double d0 = model_.pairDistance(p, k0, margin + 0.01).value;
+    const double d1 = model_.pairDistance(p, k1, margin + 0.01).value;
+    if (d0 <= 0) return finish(PlanStatus::StartInCollision, model_.pairName(p) + " collide at the start");
+    if (d1 <= 0) return finish(PlanStatus::GoalInCollision, model_.pairName(p) + " collide at the goal");
+    floors[p] = std::min({margin, d0, d1});
+  }
+
+  const int S = options_.segments;
+  const VecX delta = bc.q1 - bc.q0;
+  if (delta.cwiseAbs().maxCoeff() < 1e-9 && bc.v0.isZero(1e-9) && bc.a0.isZero(1e-9) &&
+      bc.v1.isZero(1e-9)) {
+    MatX c = bc.q1.replicate(1, S + 3);
+    result.trajectory = Trajectory(c, 0.0);
+    result.validation = validate(result.trajectory);
+    return finish(PlanStatus::Success, "already at the goal");
+  }
+
+  std::string failure = "optimizer did not reach a feasible trajectory";
+  auto attempt = [&](const MatX& seed, double duration) {
+    ++result.seeds;
+    MatX c = seed;
+    double h = duration / S;
+    Optimizer optimizer(model_, options_, bc, limits, floors, deadline);
+    optimizer.solve(c, h);
+    result.iterations += optimizer.iterations;
+    if (!c.allFinite() || !std::isfinite(h)) return;
+
+    // Slow down slightly if that is what it takes to meet every limit exactly.
+    Validation v;
+    for (int k = 0; k < 8; ++k) {
+      bc.apply(c, h);
+      v = validateLimits(model_, Trajectory(c, h));
+      if (v.within_limits) break;
+      const double r = std::max({v.velocity.maxCoeff(), std::sqrt(v.acceleration.maxCoeff()),
+                                 std::cbrt(v.jerk.maxCoeff()), v.voltage.maxCoeff(),
+                                 v.stator_current.maxCoeff(), v.supply_current.maxCoeff()});
+      if (r > 2 || r <= 1) break;
+      h *= r + 1e-4;
+    }
+    const Trajectory traj(c, h);
+    recordClearance(model_, checkTrajectory(model_, floors, traj), v);
+    if (!v.ok()) {
+      failure = v.message;
+    } else if (result.trajectory.empty() || traj.duration() < result.trajectory.duration()) {
+      result.trajectory = traj;
+      result.validation = v;
+    }
+  };
+
+  auto moveTime = [&](const VecX& from, const VecX& to) {
+    double t = 1e-3;
+    for (int d = 0; d < n; ++d) {
+      const double x = std::abs(to[d] - from[d]), v = limits[d].velocity, a = limits[d].acceleration;
+      t = std::max(t, x > v * v / a ? x / v + v / a : 2 * std::sqrt(x / a));
+      t = std::max(t, 2 * std::abs(bc.v0[d]) / a);
+    }
+    return t;
+  };
+
+  MatX seed(n, S + 3);
+  for (int p = 0; p < S + 3; ++p) {
+    const double s = std::clamp((p - 2.0) / (S - 2.0), 0.0, 1.0);
+    seed.col(p) = bc.q0 + s * s * (3 - 2 * s) * delta;
+  }
+  const bool direct = checkLine(model_, floors, bc.q0, bc.q1).clear;
+  attempt(seed, 1.3 * moveTime(bc.q0, bc.q1));
+
+  if (!direct || result.trajectory.empty()) {
+    std::mt19937 rng(options_.random_seed);
+    for (int k = 1; k < options_.max_seeds && Clock::now() < deadline; ++k) {
+      const auto path = findPath(model_, limits, floors, bc.q0, bc.q1, rng, deadline);
+      if (path.empty()) {
+        if (Clock::now() < deadline) failure = "no collision-free path found";
+        break;
+      }
+      std::vector<double> length{0};
+      for (size_t i = 1; i < path.size(); ++i)
+        length.push_back(length.back() + moveTime(path[i - 1], path[i]));
+      size_t i = 1;
+      for (int p = 0; p < S + 3; ++p) {
+        const double s = std::clamp((p - 2.0) / (S - 2.0), 0.0, 1.0) * length.back();
+        while (i + 1 < path.size() && length[i] < s) ++i;
+        const double w = std::clamp((s - length[i - 1]) / (length[i] - length[i - 1]), 0.0, 1.0);
+        seed.col(p) = path[i - 1] + w * (path[i] - path[i - 1]);
+      }
+      attempt(seed, 1.3 * length.back());
+    }
+  }
+
+  if (!result.trajectory.empty()) return finish(PlanStatus::Success, "");
+  if (Clock::now() >= deadline) return finish(PlanStatus::Timeout, "ran out of time: " + failure);
+  return finish(PlanStatus::NoSolution, failure);
+}
+
+}  // namespace trajopt

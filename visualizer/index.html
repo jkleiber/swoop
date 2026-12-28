@@ -23,6 +23,12 @@
           <button id="plan" class="primary">Move to goal</button>
           <button id="random">Random goal</button>
         </div>
+        <details id="start">
+          <summary>Start velocity</summary>
+          <p class="hint">Follows the motion, so moving to a new goal mid-move carries on from the current speed.</p>
+          <div id="velocities"></div>
+          <button id="stop" class="small">Set to zero</button>
+        </details>
         <label class="slider">Speed limit <input id="speed" type="range" min="0.05" max="1" step="0.05" value="1" /><output id="speed-out">100%</output></label>
       </section>
 
@@ -40,7 +46,17 @@
       <section>
         <h2>Collisions</h2>
         <div id="contacts"></div>
-        <label><input id="show-shapes" type="checkbox" checked /> Show collision shapes</label>
+      </section>
+
+      <section>
+        <h2>Collision shapes</h2>
+        <label><input id="show-shapes" type="checkbox" checked /> Show in the 3D view</label>
+        <div class="row">
+          <button id="fit-piece" class="small">Fit box to a piece</button>
+          <button id="blank-box" class="small">Add blank box</button>
+        </div>
+        <p id="fit-hint" class="hint" hidden>Click a piece of the robot in the 3D view. Esc cancels.</p>
+        <div id="shapes"></div>
       </section>
 
       <section>
@@ -58,7 +74,7 @@
         </div>
       </details>
     </aside>
-    <main id="view"></main>
+    <main id="view"><p id="infeasible" role="alert" hidden></p></main>
     <script type="module" src="/src/main.ts"></script>
   </body>
 </html>

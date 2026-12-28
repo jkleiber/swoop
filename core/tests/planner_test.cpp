@@ -151,7 +151,7 @@ TEST(Planner, ReplansFromMidTrajectory) {
   c.options.max_time = 10;
   const Planner p(c.model, c.options);
   std::mt19937 rng(5);
-  int solved = 0, tried = 0;
+  int solved = 0, solved_without_acceleration = 0, tried = 0;
   for (int i = 0; i < 60; ++i) {
     const PlanResult first = p.plan({.start_position = freeConfig(c.model, rng), .goal_position = freeConfig(c.model, rng)});
     if (!first.ok()) continue;
@@ -162,7 +162,15 @@ TEST(Planner, ReplansFromMidTrajectory) {
                                  .start_acceleration = s.acceleration,
                                  .goal_position = first.trajectory.sample(1e9).position});
     solved += r.ok();
+    // Encoders give velocity but rarely a usable acceleration.
+    const PlanResult v = p.plan({.start_position = s.position, .start_velocity = s.velocity,
+                                 .goal_position = first.trajectory.sample(1e9).position});
+    if (!v.ok()) continue;
+    ++solved_without_acceleration;
+    EXPECT_LT((v.trajectory.sample(0).velocity - s.velocity).norm(), 1e-9);
+    expectSafe(c.model, v.trajectory);
   }
+  EXPECT_GE(solved_without_acceleration, tried * 95 / 100) << solved_without_acceleration << " of " << tried;
   EXPECT_GE(solved, tried * 95 / 100) << solved << " of " << tried;
 }
 
@@ -173,4 +181,36 @@ TEST(Planner, SameRequestGivesSamePlan) {
   std::mt19937 rng(2);
   const PlanRequest req{.start_position = freeConfig(c.model, rng), .goal_position = freeConfig(c.model, rng)};
   EXPECT_EQ(p.plan(req).trajectory.controlPoints(), p.plan(req).trajectory.controlPoints());
+}
+
+TEST(Planner, FailuresNameTheRealCause) {
+  const VecX a = vec({0.3, 1.0, 0}), g = vec({0.6, 1.2, -0.8});
+  auto message = [](Config c, const PlanRequest& r) {
+    c.options.max_time = 5;
+    const PlanResult out = Planner(c.model, c.options).plan(r);
+    EXPECT_EQ(out.status, PlanStatus::NoSolution) << out.message;
+    EXPECT_TRUE(out.trajectory.empty());
+    return out.message;
+  };
+  auto expect = [](const std::string& text, std::initializer_list<const char*> parts) {
+    for (const char* p : parts) EXPECT_NE(text.find(p), std::string::npos) << text;
+  };
+  const Config arm = example("elevator_arm.json");
+
+  Config weak = arm;
+  weak.model.dofs[1].motor->max_stator_current = 1;
+  expect(message(weak, {.start_position = a, .goal_position = g}), {"shoulder is too weak to hold", "stator current"});
+
+  expect(message(arm, {.start_position = vec({0.68, 1, 0}), .start_velocity = vec({1.9, 0, 0}), .goal_position = g}),
+         {"elevator is moving too fast", "range"});
+  expect(message(arm, {.start_position = vec({0, -0.2, 0}), .start_velocity = vec({0, -5.9, 0}), .goal_position = g}),
+         {"moving too fast", "full braking"});
+
+  // A post between start and goal that a single joint cannot get around.
+  const Config post = parseConfig(R"({"gravity":[0,0,0],
+    "obstacles":[{"name":"post","type":"capsule","from":[0.4,0,-1],"to":[0.4,0,1],"radius":0.05}],
+    "stages":[{"name":"a","type":"rotational","axis":[0,0,1],"limits":{"position":[-2,2],"velocity":3,"acceleration":15},
+      "collision":[{"name":"l","type":"capsule","from":[0,0,0],"to":[0.5,0,0],"radius":0.03}]}]})");
+  expect(message(post, {.start_position = vec({-1}), .goal_position = vec({1})}),
+         {"no collision-free path", "world/post and a/l"});
 }

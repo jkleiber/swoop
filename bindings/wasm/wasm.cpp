@@ -43,6 +43,7 @@ class WasmPlanner {
       j.set("name", d.name);
       j.set("lower", d.limits.lower);
       j.set("upper", d.limits.upper);
+      j.set("maxVelocity", d.limits.velocity);
       out.call<void>("push", j);
     }
     for (const Stage& s : model().stages)
@@ -109,6 +110,8 @@ class WasmPlanner {
   val plan(val request, double period) const {
     PlanRequest req;
     req.start_position = toVector(request["start"]);
+    req.start_velocity = toVector(request["startVelocity"]);
+    req.start_acceleration = toVector(request["startAcceleration"]);
     req.goal_position = toVector(request["goal"]);
     if (!request["velocityScale"].isUndefined()) req.velocity_scale = request["velocityScale"].as<double>();
     if (!request["accelerationScale"].isUndefined())
@@ -122,11 +125,18 @@ class WasmPlanner {
     if (!r.ok()) return out;
     const Trajectory& t = r.trajectory;
     const int count = static_cast<int>(std::ceil(t.duration() / period)) + 1;
-    MatX q(model().numDofs(), count);
-    for (int i = 0; i < count; ++i) q.col(i) = t.sample(i * period).position;
+    MatX q(model().numDofs(), count), qd = q, qdd = q;
+    for (int i = 0; i < count; ++i) {
+      const State s = t.sample(i * period);
+      q.col(i) = s.position;
+      qd.col(i) = s.velocity;
+      qdd.col(i) = s.acceleration;
+    }
     out.set("duration", t.duration());
     out.set("period", period);
     out.set("positions", toArray(q.data(), static_cast<size_t>(q.size())));
+    out.set("velocities", toArray(qd.data(), static_cast<size_t>(qd.size())));
+    out.set("accelerations", toArray(qdd.data(), static_cast<size_t>(qdd.size())));
     const Validation& v = r.validation;
     out.set("minDistance", v.min_distance);
     out.set("closestPair", v.closest_pair < 0 ? std::string() : model().pairName(v.closest_pair));

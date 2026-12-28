@@ -82,6 +82,13 @@ class TrajectoryPlannerTest {
       assertArrayEquals(now.position(), start.position(), 1e-9);
       assertArrayEquals(now.velocity(), start.velocity(), 1e-9);
       assertArrayEquals(now.acceleration(), start.acceleration(), 1e-9);
+
+      // From encoders: velocity is known, acceleration is not.
+      PlanResult measured =
+          planner.plan(PlanRequest.of(JointState.moving(now.position(), now.velocity()), 0.5, -0.5));
+      assertTrue(measured.isSuccess(), measured.message());
+      assertArrayEquals(
+          now.velocity(), measured.trajectory().orElseThrow().sample(0).velocity(), 1e-9);
     }
   }
 

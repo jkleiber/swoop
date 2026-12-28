@@ -7,6 +7,7 @@ export interface Joint {
   type: 'linear' | 'rotational';
   lower: number;
   upper: number;
+  maxVelocity: number;
 }
 
 export interface CollisionShape {
@@ -34,10 +35,20 @@ export interface Plan {
   solveTime: number;
   duration: number;
   period: number;
-  positions: Float64Array; // joints x samples
+  positions: Float64Array; // joints x samples, like the next two
+  velocities: Float64Array;
+  accelerations: Float64Array;
   minDistance: number;
   closestPair: string;
   peaks: Record<'velocity' | 'acceleration' | 'voltage' | 'statorCurrent' | 'supplyCurrent', Float64Array>;
+}
+
+export interface PlanRequest {
+  start: number[];
+  startVelocity?: number[]; // omitted means zero
+  startAcceleration?: number[]; // omitted means unknown
+  goal: number[];
+  velocityScale?: number;
 }
 
 export interface Planner {
@@ -46,7 +57,7 @@ export interface Planner {
   shapes(): CollisionShape[];
   poses(q: number[]): Float64Array;
   contacts(q: number[]): Contact[];
-  plan(request: { start: number[]; goal: number[]; velocityScale?: number }, period: number): Plan;
+  plan(request: PlanRequest, period: number): Plan;
   delete(): void;
 }
 

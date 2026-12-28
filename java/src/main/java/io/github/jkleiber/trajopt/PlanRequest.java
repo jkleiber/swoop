@@ -3,7 +3,8 @@ package io.github.jkleiber.trajopt;
 /**
  * What to plan. Arrays follow {@link TrajectoryPlanner#jointNames()}.
  *
- * @param start current state; pass the state sampled from the running trajectory to replan smoothly
+ * @param start current state; pass the state sampled from the running trajectory to replan smoothly,
+ *     or {@link JointState#moving} with encoder readings
  * @param goalPosition target joint positions
  * @param goalVelocity joint velocities on arrival, or null to stop
  * @param velocityScale fraction (0, 1] of every velocity limit to use

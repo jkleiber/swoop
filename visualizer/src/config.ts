@@ -11,8 +11,23 @@ export interface Visual {
   origin?: { xyz?: number[]; rpy?: number[] };
 }
 
+/** A collision shape; which fields it has depends on its type. Metres and radians. */
+export interface ShapeConfig {
+  name?: string;
+  type: 'box' | 'capsule' | 'sphere';
+  size?: number[];
+  origin?: { xyz?: number[]; rpy?: number[] };
+  from?: number[];
+  to?: number[];
+  center?: number[];
+  radius?: number;
+}
+
+/** Owner of the fixed obstacles; other owners are body numbers. */
+export const WORLD = -1;
+
 interface Body {
-  collision?: Record<string, unknown>[];
+  collision?: ShapeConfig[];
   visual?: Visual[];
 }
 
@@ -20,7 +35,8 @@ export interface RobotConfig {
   name?: string;
   base?: Body;
   stages: (Body & { name: string })[];
-  collision?: { ignore?: [string, string][]; [key: string]: unknown };
+  obstacles?: ShapeConfig[];
+  collision?: { ignore?: [string, string][]; pairs?: { a: string; b: string; margin?: number }[]; [key: string]: unknown };
   [key: string]: unknown;
 }
 
@@ -30,6 +46,63 @@ export const bodyConfig = (config: RobotConfig, body: number): Body =>
   body === 0 ? (config.base ??= {}) : config.stages[body - 1];
 
 export const bodyCount = (config: RobotConfig) => config.stages.length + 1;
+
+export const ownerName = (config: RobotConfig, owner: number) =>
+  owner === WORLD ? 'world' : owner === 0 ? 'base' : config.stages[owner - 1].name;
+
+export const shapeList = (config: RobotConfig, owner: number): ShapeConfig[] =>
+  owner === WORLD ? (config.obstacles ??= []) : (bodyConfig(config, owner).collision ??= []);
+
+/** The core names unnamed shapes by position. */
+export const shapeName = (shape: ShapeConfig, index: number) => shape.name ?? `shape${index}`;
+
+export function uniqueShapeName(config: RobotConfig, owner: number, base: string) {
+  const taken = new Set(shapeList(config, owner).map(shapeName));
+  let name = base;
+  for (let i = 2; taken.has(name); i++) name = `${base} ${i}`;
+  return name;
+}
+
+/**
+ * Replaces a shape, moves it to another owner, or removes it (`next` null), and
+ * keeps the ignore and pair rules that mention it valid. Returns its new name.
+ */
+export function changeShape(config: RobotConfig, owner: number, index: number, next: { owner: number; shape: ShapeConfig } | null) {
+  const list = shapeList(config, owner);
+  list.forEach((s, i) => (s.name = shapeName(s, i))); // removing one must not rename the others
+  const before = `${ownerName(config, owner)}/${list[index].name}`;
+  let after: string | null = null;
+  if (next?.owner === owner) {
+    list[index] = next.shape;
+    after = `${ownerName(config, owner)}/${next.shape.name}`;
+  } else {
+    list.splice(index, 1);
+    if (next) {
+      next.shape.name = uniqueShapeName(config, next.owner, next.shape.name!);
+      shapeList(config, next.owner).push(next.shape);
+      after = `${ownerName(config, next.owner)}/${next.shape.name}`;
+    }
+  }
+
+  const rules = config.collision;
+  if (!rules) return next?.shape.name;
+  // A rule is dropped when it no longer matches a shape, or pairs a body with itself.
+  const emptied = shapeList(config, owner).length ? null : ownerName(config, owner);
+  const rename = (name: string) => (name === before ? after : name === emptied ? null : name);
+  const body = (name: string) => name.split('/')[0].replace(/^world$/, 'base'); // both are fixed
+  const keep = (a: string | null, b: string | null) => a !== null && b !== null && body(a) !== body(b);
+  if (rules.ignore)
+    rules.ignore = rules.ignore.flatMap(([a, b]): [string, string][] => {
+      const [x, y] = [rename(a), rename(b)];
+      return x === a && y === b ? [[a, b]] : keep(x, y) ? [[x!, y!]] : [];
+    });
+  if (rules.pairs)
+    rules.pairs = rules.pairs.flatMap((p) => {
+      const [a, b] = [rename(p.a), rename(p.b)];
+      return a === p.a && b === p.b ? [p] : keep(a, b) ? [{ ...p, a: a!, b: b! }] : [];
+    });
+  return next?.shape.name;
+}
 
 /** The core ignores `visual`, so mistakes in it are caught here. */
 export function checkVisuals(config: RobotConfig) {

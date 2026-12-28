@@ -43,7 +43,9 @@ struct PlannerOptions {
 struct PlanRequest {
   VecX start_position;
   VecX start_velocity;      // empty means zero
-  VecX start_acceleration;  // empty means zero
+  // Empty means unknown: joints are taken to be braking just enough to stop
+  // within their range, which is zero at rest and close to it with room to spare.
+  VecX start_acceleration;
   VecX goal_position;
   VecX goal_velocity;  // empty means zero
   double velocity_scale = 1;      // (0, 1], scales every velocity limit
@@ -76,7 +78,7 @@ struct Validation {
 
 struct PlanResult {
   PlanStatus status = PlanStatus::NoSolution;
-  std::string message;
+  std::string message;    // on failure, why, for showing to a person
   Trajectory trajectory;  // only set on Success
   Validation validation;
   double solve_time = 0;  // seconds

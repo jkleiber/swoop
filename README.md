@@ -30,7 +30,10 @@ trajopt::PlanResult result = planner.plan({.start_position = q0, .goal_position 
 if (result.ok()) trajopt::State s = result.trajectory.sample(0.1);  // position, velocity, acceleration
 ```
 
-To replan while moving, pass the state sampled from the current trajectory as the start.
+To replan while moving, pass the position, velocity and acceleration sampled from the current
+trajectory as the start. If you only have encoder readings, set `start_velocity` and leave
+`start_acceleration` empty: the planner then assumes each joint is braking just enough to stop within
+its range.
 
 ## Java
 
@@ -51,6 +54,9 @@ var pending = planner.planAsync(PlanRequest.of(JointState.atRest(0.0, 1.2, 0.0),
 PlanResult result = pending.join();
 result.trajectory().ifPresent(t -> follow(t.sample(secondsSinceStart)));
 ```
+
+If the arm is already moving, start from `trajectory.sample(t)`, or from
+`JointState.moving(position, velocity)` when all you have is encoder readings.
 
 `ArmConfig.builder(...)` assembles a configuration in code, for changing stages, limits or collision
 rules at run time. Planning takes milliseconds or more, so keep it off the control loop with
@@ -75,6 +81,16 @@ Each part is assigned to a stage in one of two ways:
 - **from its joint**: the part's origin is the joint it turns or slides on.
 - **in robot position**: the part was drawn in place on the whole robot, with every joint at zero.
   This suits a Part Studio that contains several parts of the arm.
+
+Choosing a new goal during a move replans from the arm's current velocity and acceleration. "Start
+velocity" sets the speed by hand.
+
+Click a part's name in the side panel to highlight it in the 3D view.
+
+"Add collision box" fits a box around a whole part. "Fit box to a piece" fits one around whatever
+separate solid you click, such as one tube of a frame; "Add blank box" gives you one to size by hand. "Collision shapes" lists every shape in the
+configuration: select one to rename, resize or move it, or to attach it to another stage. Ignore and
+margin rules follow a renamed or moved shape, and are dropped when nothing they name is left.
 
 Assignments, ignored collision pairs and fitted collision boxes are written into the configuration;
 download it to keep them.

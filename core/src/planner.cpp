@@ -593,6 +593,76 @@ std::vector<VecX> findPath(const RobotModel& model, const std::vector<Limits>& l
   return path;
 }
 
+std::string percent(double ratio) {
+  return std::to_string(static_cast<long>(std::lround(100 * std::min(ratio, 1e6)))) + "%";
+}
+
+// How far a trajectory is from acceptable; 1 is about 100% over some limit.
+double severity(const RobotModel& model, const Validation& v, double slack) {
+  double worst = -slack / 0.05;
+  for (int d = 0; d < model.numDofs(); ++d) {
+    const Limits& l = model.dofs[d].limits;
+    worst = std::max({worst, 10 * v.position_violation[d] / (l.upper - l.lower), v.velocity[d] - 1,
+                      v.acceleration[d] - 1, v.jerk[d] - 1, v.voltage[d] - 1, v.stator_current[d] - 1,
+                      v.supply_current[d] - 1});
+  }
+  return worst;
+}
+
+// Explains a failed plan by its root cause where there is a recognisable one.
+// The optimizer spreads a violation over whatever is cheapest, so the limit its
+// last attempt broke may have nothing to do with the real problem.
+std::string diagnose(const RobotModel& model, const std::vector<Limits>& limits,
+                     const std::vector<double>& floors, const Boundary& bc) {
+  const int n = model.numDofs();
+  auto cannotHold = [&](const VecX& q, const char* where) -> std::string {
+    VecX effort;
+    model.inverseDynamics(model.forward(q), VecX::Zero(n), VecX::Zero(n), effort);
+    double worst = 1 + kLimitTolerance;
+    std::string out;
+    for (int d = 0; d < n; ++d) {
+      if (!model.dofs[d].motor) continue;
+      const Motor& m = *model.dofs[d].motor;
+      const MotorPoint p = motorPoint(m, effort[d], 0);
+      const std::pair<double, const char*> uses[] = {
+          {std::abs(p.current) / m.max_stator_current, "stator current"},
+          {p.supply / m.max_supply_current, "supply current"},
+          {std::abs(p.voltage) / m.max_voltage, "voltage"}};
+      for (const auto& [ratio, what] : uses)
+        if (ratio > worst) {
+          worst = ratio;
+          out = model.dofs[d].name + " is too weak to hold still at the " + where + ": it needs " +
+                percent(ratio) + " of its " + what + " limit";
+        }
+    }
+    return out;
+  };
+  if (bc.v0.isZero(1e-9))
+    if (auto m = cannotHold(bc.q0, "start"); !m.empty()) return m;
+  if (bc.v1.isZero(1e-9))
+    if (auto m = cannotHold(bc.q1, "goal"); !m.empty()) return m;
+
+  // Every joint braking as hard as its acceleration limit allows.
+  double stop = 0;
+  for (int d = 0; d < n; ++d) stop = std::max(stop, std::abs(bc.v0[d]) / limits[d].acceleration);
+  if (stop > 0) {
+    const auto braking = checkClearance(
+        model, floors, bc.v0.cwiseAbs(), stop,
+        [&](double t, VecX& q) {
+          q = bc.q0;
+          for (int d = 0; d < n; ++d) {
+            const double a = limits[d].acceleration, s = std::min(t, std::abs(bc.v0[d]) / a);
+            q[d] += bc.v0[d] * s - std::copysign(a * s * s / 2, bc.v0[d]);
+          }
+        },
+        true);
+    if (!braking.clear)
+      return "moving too fast at the start: even at full braking, " + model.pairName(braking.pair) +
+             " come too close";
+  }
+  return {};
+}
+
 }  // namespace
 
 Planner::Planner(RobotModel model, PlannerOptions options)
@@ -653,6 +723,7 @@ PlanResult Planner::plan(const PlanRequest& req) const {
     return invalid("velocity_scale and acceleration_scale must be in (0, 1]");
 
   std::vector<Limits> limits;
+  std::string too_fast;
   for (int d = 0; d < n; ++d) {
     Limits l = model_.dofs[d].limits;
     const std::string& name = model_.dofs[d].name;
@@ -667,12 +738,24 @@ PlanResult Planner::plan(const PlanRequest& req) const {
     if (std::abs(bc.v0[d]) > l.velocity * (1 + kLimitTolerance) ||
         std::abs(bc.v1[d]) > l.velocity * (1 + kLimitTolerance))
       return invalid("start or goal velocity of " + name + " exceeds its limit");
+    if (req.start_acceleration.size() == 0 && bc.v0[d] != 0) {
+      // Unknown: assume it is already braking just enough to stop within its
+      // range. Assuming zero would make a joint near the end of travel overrun.
+      const double room = bc.v0[d] > 0 ? l.upper - bc.q0[d] : bc.q0[d] - l.lower;
+      const double brake = bc.v0[d] * bc.v0[d] / (2 * std::max(room, 1e-9));
+      bc.a0[d] = -std::copysign(std::min(brake, l.acceleration), bc.v0[d]);
+    }
     if (std::abs(bc.a0[d]) > l.acceleration * (1 + kLimitTolerance))
       return invalid("start acceleration of " + name + " exceeds its limit");
     // Never demand less speed than the robot already has.
     l.velocity = std::max({l.velocity * req.velocity_scale, std::abs(bc.v0[d]), std::abs(bc.v1[d])});
     l.acceleration = std::max(l.acceleration * req.acceleration_scale, std::abs(bc.a0[d]));
     limits.push_back(l);
+    const double room = bc.v0[d] > 0 ? l.upper - bc.q0[d] : bc.q0[d] - l.lower;
+    const double needed = bc.v0[d] * bc.v0[d] / (2 * l.acceleration);
+    if (needed > room + kPositionTolerance && too_fast.empty())
+      too_fast = name + " is moving too fast at the start to stop within its range: it needs " +
+                 percent(needed / std::max(room, 1e-9)) + " of the distance left";
   }
 
   // Hold each pair's margin, unless the start or goal is itself closer.
@@ -698,7 +781,10 @@ PlanResult Planner::plan(const PlanRequest& req) const {
     return finish(PlanStatus::Success, "already at the goal");
   }
 
+  if (!too_fast.empty()) return finish(PlanStatus::NoSolution, too_fast);
+
   std::string failure = "optimizer did not reach a feasible trajectory";
+  double least = kInf;  // severity of the best failed attempt
   auto attempt = [&](const MatX& seed, double duration) {
     ++result.seeds;
     MatX c = seed;
@@ -721,9 +807,14 @@ PlanResult Planner::plan(const PlanRequest& req) const {
       h *= r + 1e-4;
     }
     const Trajectory traj(c, h);
-    recordClearance(model_, checkTrajectory(model_, floors, traj), v);
+    const ClearanceResult clearance = checkTrajectory(model_, floors, traj);
+    recordClearance(model_, clearance, v);
     if (!v.ok()) {
-      failure = v.message;
+      const double s = severity(model_, v, clearance.slack);
+      if (s < least) {
+        least = s;
+        failure = "in the closest attempt, " + v.message;
+      }
     } else if (result.trajectory.empty() || traj.duration() < result.trajectory.duration()) {
       result.trajectory = traj;
       result.validation = v;
@@ -745,7 +836,8 @@ PlanResult Planner::plan(const PlanRequest& req) const {
     const double s = std::clamp((p - 2.0) / (S - 2.0), 0.0, 1.0);
     seed.col(p) = bc.q0 + s * s * (3 - 2 * s) * delta;
   }
-  const bool direct = checkLine(model_, floors, bc.q0, bc.q1).clear;
+  const ClearanceResult line = checkLine(model_, floors, bc.q0, bc.q1);
+  const bool direct = line.clear;
   attempt(seed, 1.3 * moveTime(bc.q0, bc.q1));
 
   if (!direct || result.trajectory.empty()) {
@@ -753,7 +845,9 @@ PlanResult Planner::plan(const PlanRequest& req) const {
     for (int k = 1; k < options_.max_seeds && Clock::now() < deadline; ++k) {
       const auto path = findPath(model_, limits, floors, bc.q0, bc.q1, rng, deadline);
       if (path.empty()) {
-        if (Clock::now() < deadline) failure = "no collision-free path found";
+        if (Clock::now() < deadline)
+          failure = "no collision-free path found" +
+                    (direct ? "" : "; the direct one is blocked by " + model_.pairName(line.pair));
         break;
       }
       std::vector<double> length{0};
@@ -771,6 +865,8 @@ PlanResult Planner::plan(const PlanRequest& req) const {
   }
 
   if (!result.trajectory.empty()) return finish(PlanStatus::Success, "");
+  if (auto cause = diagnose(model_, limits, floors, bc); !cause.empty())
+    return finish(PlanStatus::NoSolution, cause);
   if (Clock::now() >= deadline) return finish(PlanStatus::Timeout, "ran out of time: " + failure);
   return finish(PlanStatus::NoSolution, failure);
 }

@@ -25,10 +25,15 @@ FetchContent_Declare(json
 FetchContent_MakeAvailable(eigen json)
 
 add_library(trajopt STATIC
+  core/src/clearance.cpp
   core/src/config.cpp
+  core/src/diagnose.cpp
   core/src/distance.cpp
+  core/src/limits.cpp
   core/src/model.cpp
+  core/src/optimizer.cpp
   core/src/planner.cpp
+  core/src/seeds.cpp
   core/src/trajectory.cpp)
 add_library(trajopt::trajopt ALIAS trajopt)
 target_include_directories(trajopt PUBLIC core/include)

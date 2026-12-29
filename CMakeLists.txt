@@ -53,7 +53,7 @@ if(TRAJOPT_BUILD_TESTS AND NOT EMSCRIPTEN)
   add_executable(trajopt_tests core/tests/geometry_test.cpp core/tests/model_test.cpp
                                core/tests/config_test.cpp core/tests/planner_test.cpp)
   target_link_libraries(trajopt_tests PRIVATE trajopt GTest::gtest_main)
-  target_compile_definitions(trajopt_tests PRIVATE EXAMPLES_DIR="${CMAKE_SOURCE_DIR}/examples")
+  target_compile_definitions(trajopt_tests PRIVATE ROBOTS_DIR="${CMAKE_SOURCE_DIR}/core/tests/robots")
   include(GoogleTest)
   gtest_discover_tests(trajopt_tests)
   add_executable(trajopt_bench core/bench/bench.cpp)

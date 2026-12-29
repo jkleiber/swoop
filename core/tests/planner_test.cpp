@@ -8,7 +8,7 @@ using namespace trajopt;
 
 namespace {
 
-Config example(const std::string& file) { return loadConfigFile(std::string(EXAMPLES_DIR) + "/" + file); }
+Config example(const std::string& file) { return loadConfigFile(std::string(ROBOTS_DIR) + "/" + file); }
 
 VecX vec(std::initializer_list<double> v) {
   return Eigen::Map<const VecX>(v.begin(), static_cast<long>(v.size()));

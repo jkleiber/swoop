@@ -31,10 +31,17 @@ interface Body {
   visual?: Visual[];
 }
 
+/** Metres or radians, and seconds. */
+interface Limits {
+  position: [number, number];
+  velocity: number;
+  acceleration: number;
+}
+
 export interface RobotConfig {
   name?: string;
   base?: Body;
-  stages: (Body & { name: string })[];
+  stages: (Body & { name: string; limits?: Limits })[];
   obstacles?: ShapeConfig[];
   collision?: { ignore?: [string, string][]; pairs?: { a: string; b: string; margin?: number }[]; [key: string]: unknown };
   [key: string]: unknown;

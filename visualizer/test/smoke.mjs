@@ -16,7 +16,10 @@ assert(chrome, 'No browser: run "npm run test:setup" or set CHROME');
 
 // Edits are saved to disk, so work on a copy of the examples.
 const folder = mkdtempSync(`${tmpdir()}/trajopt-`);
-cpSync(new URL('../../examples', import.meta.url), folder, { recursive: true });
+// The configurations are the tests' own, as the examples are there to be edited.
+const robots = new URL('../../core/tests/robots/', import.meta.url);
+cpSync(robots, folder, { recursive: true });
+cpSync(new URL('../../examples/cad', import.meta.url), `${folder}/cad`, { recursive: true });
 process.env.TRAJOPT_ROBOTS = folder;
 
 const server = await preview({ root, preview: { port: 0, host: '127.0.0.1' }, logLevel: 'error' });
@@ -30,7 +33,7 @@ const browser = await puppeteer.launch({
 
 try {
   const page = await browser.newPage();
-  await page.setViewport({ width: 1280, height: 800 });
+  await page.setViewport({ width: 1390, height: 800 });
   page.setDefaultTimeout(15000);
   await page.evaluateOnNewDocument(() => {
     window.readConfig = (text) => JSON.parse(text.replace(/("(?:\\.|[^"\\])*")|\/\/[^\n]*|\/\*[\s\S]*?\*\//g, '$1'));
@@ -71,7 +74,7 @@ try {
   // Selecting a part in the panel lights it up in the 3D view.
   const highlighted = async () => {
     await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
-    const png = await page.screenshot({ encoding: 'base64', clip: { x: 350, y: 0, width: 930, height: 800 } });
+    const png = await page.screenshot({ encoding: 'base64', clip: { x: 460, y: 0, width: 930, height: 800 } });
     return page.evaluate(async (data) => {
       const image = await createImageBitmap(await (await fetch(`data:image/png;base64,${data}`)).blob());
       const context = new OffscreenCanvas(image.width, image.height).getContext('2d');
@@ -106,7 +109,7 @@ try {
   // Edits are saved to the robot's own file, changing nothing else in it.
   const path = `${folder}/elevator_arm.json`;
   const disk = () => readFileSync(path, 'utf8');
-  const original = readFileSync(new URL('../../examples/elevator_arm.json', import.meta.url), 'utf8');
+  const original = readFileSync(new URL('elevator_arm.json', robots), 'utf8');
   const status = (pattern) => page.waitForFunction((p) => new RegExp(p).test(document.getElementById('save').textContent), {}, pattern);
   const button = async (label) => page.$$eval('#save button', (l, t) => l.find((b) => b.textContent === t).click(), label);
   await status('^Saved to .*/elevator_arm\\.json');
@@ -141,6 +144,78 @@ try {
   await page.click('[aria-label="Remove box"]');
   await status('^Saved to');
   await page.waitForFunction(() => document.getElementById('save').textContent.startsWith('Saved to'));
+
+  // Every section collapses, and stays that way after a reload.
+  const sections = () => page.$$eval('.section', (l) => l.map((e) => e.open));
+  assert.deepEqual(await sections(), [true, true, true, true, true, true, false]);
+  for (const s of await page.$$('.section[open] > summary')) await s.click();
+  assert.deepEqual(await sections(), Array(7).fill(false));
+  await shot('1-collapsed');
+  await page.reload();
+  await page.waitForSelector('body[data-ready]');
+  assert.deepEqual(await sections(), Array(7).fill(false));
+  // Adding a box opens its section to show it.
+  await page.$eval('#blank-box', (e) => e.click());
+  assert.deepEqual(await sections(), [false, false, false, false, true, false, false]);
+  await page.click('.shape.selected .remove');
+  await status('^Saved to');
+  for (const [i, s] of (await page.$$('.section > summary')).entries()) if (i !== 4 && i !== 6) await s.click();
+  assert.deepEqual(await sections(), [true, true, true, true, true, true, false]);
+
+  // Joint limits are edited in degrees and stored in radians.
+  const enter = async (label, value, key = 'Tab') => {
+    await page.click(`[aria-label="${label}"]`);
+    await page.$eval(`[aria-label="${label}"]`, (e) => e.select());
+    await page.keyboard.type(String(value));
+    await page.keyboard.press(key);
+  };
+  const shown = (label) => page.$eval(`[aria-label="${label}"]`, (e) => Number(e.value));
+  const stored = async () => (await config()).stages.find((s) => s.name === 'shoulder').limits;
+  assert.equal((await page.$$('#limits input')).length, 12, 'three driven joints; the carriage follows');
+  assert.equal(await shown('shoulder max'), 257.831);
+  const unlimited = disk();
+  await enter('shoulder min', -126);
+  await page.waitForFunction(() => document.querySelector('#joints .slider:nth-child(2) input').min < -2.19);
+  assert.deepEqual((await stored()).position, [-2.199115, 4.5]);
+  assert.equal(await page.evaluate(() => document.activeElement.ariaLabel), 'shoulder max', 'Tab carries on');
+  await status('^Saved to');
+  assert.match(disk(), /"position": \[-2\.199115, 4\.5\], "velocity": 6\.0/);
+  await enter('shoulder speed', 180);
+  await page.waitForFunction(() => readConfig(document.getElementById('config').value).stages[2].limits.velocity === 3.141593);
+  await enter('elevator max', 0.5);
+  await page.waitForFunction(() => readConfig(document.getElementById('config').value).stages[0].limits.position[1] === 0.5);
+
+  // Goals can be typed as well as dragged.
+  await enter('elevator goal', 0.45, 'Enter');
+  await enter('shoulder goal', -102);
+  const sliders = () => page.$$eval('#joints input[type=range]', (l) => l.map((e) => Number(e.value)));
+  near(await sliders(), [0.45, (-102 * Math.PI) / 180, 0], 'sliders follow typed goals');
+  assert.equal(await shown('shoulder goal'), -102);
+  await shot('1-limits');
+  await page.click('#plan');
+  assert.match(await text('#status'), /s move, planned in/);
+  await enter('shoulder goal', 300);
+  assert.match(await errorText(), /shoulder goes from -126\.0° to 257\.8°/);
+  assert.equal(await shown('shoulder goal'), -102, 'a goal out of range is refused');
+  await enter('shoulder goal', 257.83);
+  assert.equal(await errorText(), '');
+  await setSlider('[aria-label="shoulder goal slider"]', 1);
+  assert.equal(await shown('shoulder goal'), 57.296, 'the box follows the slider');
+
+  // No box is too narrow for its number, even three decimals of a large one.
+  await setSlider('[aria-label="shoulder goal slider"]', -2.0943951);
+  const clipped = await page.$$eval('#limits input, #joints input[type=number], .shape.selected input', (l) => l.filter((e) => e.scrollWidth > e.clientWidth).map((e) => `${e.ariaLabel} ${e.value}`));
+  assert.deepEqual(clipped, []);
+
+  // An impossible range is refused and the old value comes back.
+  await enter('shoulder min', 300);
+  await page.waitForFunction(() => !document.getElementById('error').hidden);
+  assert.equal(await shown('shoulder min'), -126);
+  assert.equal((await stored()).position[0], -2.199115);
+  await page.$eval('#config', (e, v) => { e.value = v; document.getElementById('apply').click(); }, unlimited);
+  await status('^Saved to');
+  await page.reload(); // back to the starting pose
+  await page.waitForSelector('body[data-ready]');
 
   // A mistake is never saved, and other web sites cannot write.
   const beforeMistake = disk();
@@ -189,7 +264,7 @@ try {
     const read = () => [...document.querySelectorAll('#velocities input')].map((e) => Number(e.value));
     if (time !== null) set(byId('time'), time * Number(byId('time').max));
     const before = read();
-    document.querySelectorAll('#joints input').forEach((e, i) => set(e, q[i]));
+    document.querySelectorAll('#joints input[type=range]').forEach((e, i) => set(e, q[i]));
     byId('plan').click();
     const status = byId('status').textContent;
     if (time !== null) set(byId('time'), 0);
@@ -249,6 +324,7 @@ try {
   assert((await highlighted()).count > 300, 'both shapes light up');
   await shot('3-ignored');
   assert(!(await text('#contacts')).includes('base/chassis'));
+  assert.equal(await text('#ignored .card:nth-child(2) .small'), 'Remove');
   await page.click('#ignored .card:nth-child(2) .small');
   assert.deepEqual(await ignored(), ['base and elevator']);
   assert.match(await text('#contacts'), /base\/chassis and shoulder\/tube/, 'checked again');
@@ -346,14 +422,14 @@ try {
   // A box can be fitted to one piece of a part: here the bar joining the tops of
   // the uprights in base.stl. The elevator is raised, so nothing else is there.
   await page.click('#fit-piece');
-  await page.mouse.move(768, 368);
+  await page.mouse.move(878, 368);
   assert((await highlighted()).count > 300, 'the piece is previewed');
   await shot('3-pick');
-  await page.mouse.down(); await page.mouse.move(850, 400); await page.mouse.up();
-  await page.mouse.move(850, 400); await page.mouse.down(); await page.mouse.move(768, 368); await page.mouse.up();
+  await page.mouse.down(); await page.mouse.move(960, 400); await page.mouse.up();
+  await page.mouse.move(960, 400); await page.mouse.down(); await page.mouse.move(878, 368); await page.mouse.up();
   assert.equal((await page.$$('.shape')).length, shapesBefore - 1, 'orbiting does not add a box');
   await new Promise((r) => setTimeout(r, 300)); // orbit settles
-  await page.mouse.click(768, 368);
+  await page.mouse.click(878, 368);
   assert.equal(await text('.shape.selected .card-name'), 'base: base');
   const bar = (await config()).base.collision.at(-1);
   near(bar.size, [0.025, 0.44, 0.025], 'bar size');

@@ -17,7 +17,7 @@ Needs CMake 3.22+ and a C++20 compiler. Eigen, nlohmann/json and GoogleTest are 
 
 ```sh
 cmake -S . -B build && cmake --build build --parallel
-ctest --test-dir build --parallel 8
+ctest --test-dir build --parallel 8            # uses the robots in core/tests/robots, not examples/
 ./build/trajopt_bench examples/elevator_arm.json
 ```
 
@@ -94,6 +94,8 @@ Each part is assigned to a stage in one of two ways:
 Choosing a new goal during a move replans from the arm's current velocity and acceleration. "Start
 velocity" sets the speed by hand.
 
+"Joint limits" sets each joint's range, top speed and acceleration, in degrees or metres.
+
 Click a part's name in the side panel to highlight it in the 3D view.
 
 "Add collision box" fits a box around a whole part. "Fit box to a piece" fits one around whatever
@@ -102,7 +104,7 @@ configuration: select one to rename, resize or move it, or to attach it to anoth
 margin rules follow a renamed or moved shape, and are dropped when nothing they name is left.
 
 "Ignored pairs" lists the shapes that are never checked against each other, each with a button to
-check them again.
+remove the rule.
 
 Changes are saved as you make them, to the robot's own file in `examples/`, keeping its comments and
 layout so that version control shows only what changed. To work on robots kept elsewhere, name their

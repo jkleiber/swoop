@@ -55,6 +55,14 @@ if (hostOs != 'windows' && !platforms.containsKey('linux-arm64')) {
 platforms.each { platform, extraArgs ->
     def buildDir = new File(repo, "build-jni-${platform}")
     tasks.register("configureNative-${platform}", Exec) {
+        // CMake cannot switch compilers in an existing build folder, so start again.
+        def stamp = new File(buildDir, 'configured-with.txt')
+        def wanted = extraArgs.join('\n')
+        doFirst {
+            if (buildDir.exists() && (!stamp.exists() || stamp.text != wanted)) buildDir.deleteDir()
+            buildDir.mkdirs()
+            stamp.text = wanted
+        }
         commandLine(['cmake', '-S', repo, '-B', buildDir, '-DCMAKE_BUILD_TYPE=Release',
                      '-DTRAJOPT_BUILD_TESTS=OFF', '-DTRAJOPT_BUILD_JNI=ON',
                      "-DTRAJOPT_JAVA_HOME=${System.getProperty('java.home')}"] + extraArgs)
@@ -87,7 +95,7 @@ sourcesJar.dependsOn 'copyNative'
 
 test {
     useJUnitPlatform()
-    systemProperty 'examples', new File(repo, 'examples')
+    systemProperty 'robots', new File(repo, 'core/tests/robots')
 }
 
 publishing {

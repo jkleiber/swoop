@@ -113,7 +113,7 @@ class TrajectoryPlannerTest {
 
   @Test
   void loadsTheSharedExampleFile() throws Exception {
-    ArmConfig config = ArmConfig.fromFile(Path.of(System.getProperty("examples"), "elevator_arm.json"));
+    ArmConfig config = ArmConfig.fromFile(Path.of(System.getProperty("robots"), "elevator_arm.json"));
     try (TrajectoryPlanner planner = new TrajectoryPlanner(config)) {
       assertEquals(List.of("elevator", "shoulder", "wrist"), planner.jointNames());
       assertTrue(planner.contacts(0.3, 1.0, 0).isEmpty());

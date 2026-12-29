@@ -20,7 +20,7 @@ VecX randomConfig(const RobotModel& m) {
   return q;
 }
 RobotModel example(const char* file) {
-  return loadConfigFile(std::string(EXAMPLES_DIR) + "/" + file).model;
+  return loadConfigFile(std::string(ROBOTS_DIR) + "/" + file).model;
 }
 
 // Kinetic energy (by finite differences of the poses) and potential energy.

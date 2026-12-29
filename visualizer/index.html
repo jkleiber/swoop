@@ -17,8 +17,8 @@
       <p id="save" role="status"></p>
       <p id="error" role="alert" hidden></p>
 
-      <section>
-        <h2>Goal</h2>
+      <details class="section" open>
+        <summary>Goal</summary>
         <div id="joints"></div>
         <div class="row">
           <button id="plan" class="primary">Move to goal</button>
@@ -31,10 +31,15 @@
           <button id="stop" class="small">Set to zero</button>
         </details>
         <label class="slider">Speed limit <input id="speed" type="range" min="0.05" max="1" step="0.05" value="1" /><output id="speed-out">100%</output></label>
-      </section>
+      </details>
 
-      <section>
-        <h2>Motion</h2>
+      <details class="section" open>
+        <summary>Joint limits</summary>
+        <div id="limits"></div>
+      </details>
+
+      <details class="section" open>
+        <summary>Motion</summary>
         <p id="status">Set a goal, then move to it.</p>
         <div class="row">
           <button id="play" disabled>Replay</button>
@@ -42,17 +47,17 @@
           <output id="time-out">0.00 s</output>
         </div>
         <table id="peaks" hidden></table>
-      </section>
+      </details>
 
-      <section>
-        <h2>Collisions</h2>
+      <details class="section" open>
+        <summary>Collisions <span id="contact-count"></span></summary>
         <div id="contacts"></div>
         <h3>Ignored pairs</h3>
         <div id="ignored"></div>
-      </section>
+      </details>
 
-      <section>
-        <h2>Collision shapes</h2>
+      <details class="section" open>
+        <summary>Collision shapes</summary>
         <label><input id="show-shapes" type="checkbox" checked /> Show in the 3D view</label>
         <div class="row">
           <button id="fit-piece" class="small">Fit box to a piece</button>
@@ -60,15 +65,15 @@
         </div>
         <p id="fit-hint" class="hint" hidden>Click a piece of the robot in the 3D view. Esc cancels.</p>
         <div id="shapes"></div>
-      </section>
+      </details>
 
-      <section>
-        <h2>CAD parts</h2>
+      <details class="section" open>
+        <summary>CAD parts</summary>
         <p class="hint" id="cad-hint">Drop STEP, STL, OBJ or glTF files anywhere on the page.</p>
         <div id="parts"></div>
-      </section>
+      </details>
 
-      <details>
+      <details class="section">
         <summary>Configuration</summary>
         <textarea id="config" spellcheck="false" aria-label="Configuration JSON"></textarea>
         <div class="row">

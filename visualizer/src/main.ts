@@ -160,6 +160,7 @@ addEventListener('beforeunload', (e) => {
   if (source !== saved) e.preventDefault();
 });
 
+const DEGREES = 180 / Math.PI;
 const clamp = (x: number, j: Joint) => Math.min(Math.max(x, j.lower), j.upper);
 const format = (x: number, j: Joint) =>
   j.type === 'linear' ? `${x.toFixed(3)} m` : `${((x * 180) / Math.PI).toFixed(1)}°`;
@@ -167,16 +168,38 @@ const format = (x: number, j: Joint) =>
 function buildJoints() {
   $('joints').replaceChildren(
     ...joints.map((j, i) => {
-      const out = el('output', { textContent: format(goal[i], j) });
-      const input = el('input', { type: 'range', min: String(j.lower), max: String(j.upper), step: 'any' });
-      input.value = String(goal[i]);
-      input.oninput = () => {
-        goal[i] = Number(input.value);
+      const linear = j.type === 'linear';
+      const scale = linear ? 1 : DEGREES;
+      const shown = (x: number) => String(+(x * scale).toFixed(3));
+      const box = el('input', { type: 'number', step: 'any', ariaLabel: `${j.name} goal` });
+      const input = el('input', { type: 'range', min: String(j.lower), max: String(j.upper), step: 'any', ariaLabel: `${j.name} goal slider` });
+      const show = () => {
+        box.value = shown(goal[i]);
+        input.value = String(goal[i]);
+      };
+      const set = (x: number) => {
+        goal[i] = clamp(x, j);
         clearRefusal();
-        out.textContent = format(goal[i], j);
         refresh();
       };
-      return el('label', { className: 'slider' }, el('span', { textContent: j.name, title: j.name }), input, out);
+      input.oninput = () => {
+        set(Number(input.value));
+        box.value = shown(goal[i]);
+      };
+      box.onfocus = () => box.select();
+      box.onchange = guard(() => {
+        const x = Number(box.value) / scale;
+        // Allow for the rounding in the limits as they are shown.
+        if (box.value === '' || Math.abs(x - clamp(x, j)) * scale > 0.01) {
+          show();
+          throw new Error(`${j.name} goes from ${format(j.lower, j)} to ${format(j.upper, j)}. Its range is under Joint limits.`);
+        }
+        clearError();
+        set(x);
+        input.value = String(goal[i]);
+      });
+      show();
+      return el('div', { className: 'slider' }, el('span', { textContent: j.name, title: j.name }), input, el('span', { className: 'value' }, box, el('span', { textContent: linear ? 'm' : '°' })));
     }),
   );
   $('velocities').replaceChildren(
@@ -211,6 +234,7 @@ function refresh() {
     ...contacts.map((c) => ({ ...c, where: '' })),
     ...goalContacts.map((c) => ({ ...c, where: 'At the goal: ' })),
   ].filter((c, i, all) => all.findIndex((o) => o.name === c.name) === i);
+  $('contact-count').textContent = rows.length ? `(${rows.length})` : ''; // seen when collapsed too
   if (!rows.length) {
     $('contacts').replaceChildren(el('p', { className: 'muted', textContent: 'Clear at the current pose and the goal.' }));
     return;
@@ -361,6 +385,7 @@ function placeParts() {
   });
   view.setParts(placed, zero);
   buildParts();
+  buildLimits();
   buildShapes();
   buildIgnored();
   select(selected);
@@ -472,7 +497,41 @@ function numbers(label: string, values: number[], scale: number, change: (next: 
   );
 }
 
-const DEGREES = 180 / Math.PI;
+
+function buildLimits() {
+  const columns = ['Min', 'Max', 'Speed', 'Accel'];
+  const rows = config.stages.flatMap((stage) => {
+    const joint = joints.find((j) => j.name === stage.name);
+    if (!stage.limits || !joint) return []; // follows another stage
+    const linear = joint.type === 'linear';
+    const scale = linear ? 1 : DEGREES;
+    const unit = linear ? 'm' : '°';
+    const { position, velocity, acceleration } = stage.limits;
+    const inputs = [...position, velocity, acceleration].map((value, column) => {
+      const label = `${stage.name} ${columns[column].toLowerCase()}`;
+      const input = el('input', { type: 'number', step: 'any', ariaLabel: label, title: `${label}, ${unit}${['', '', '/s', '/s²'][column]}` });
+      input.value = String(+(value * scale).toFixed(3));
+      input.onchange = () =>
+        setTimeout(guard(() => {
+          try {
+            if (input.value === '') throw new Error(`${label} needs a number.`);
+            editConfig((cfg) => {
+              const limits = cfg.stages.find((s) => s.name === stage.name)!.limits!;
+              const next = Math.round((Number(input.value) / scale) * 1e6) / 1e6;
+              if (column < 2) limits.position[column] = next;
+              else limits[column === 2 ? 'velocity' : 'acceleration'] = next;
+            });
+          } catch (e) {
+            buildLimits(); // put back the values still in use
+            throw e;
+          }
+        }));
+      return input;
+    });
+    return [el('div', { className: 'limits' }, el('span', { textContent: `${stage.name}, ${unit}`, title: stage.name }), ...inputs)];
+  });
+  replaceCards($('limits'), [el('div', { className: 'limits muted' }, ...columns.map((c) => el('span', { textContent: c }))), ...rows]);
+}
 
 /** Lists what is never checked: the ignore rules and, if only listed pairs are checked, all others. */
 function buildIgnored() {
@@ -501,7 +560,7 @@ function buildIgnored() {
 
   const cards = [
     ...rules.map(([a, b], index) => {
-      const restore = el('button', { className: 'small', textContent: 'Check again', title: 'Remove this ignore rule' });
+      const restore = el('button', { className: 'small remove', textContent: 'Remove', title: 'Stop ignoring this pair', ariaLabel: `Stop ignoring ${a} and ${b}` });
       restore.onclick = guard(() => editConfig((cfg) => cfg.collision!.ignore!.splice(index, 1)));
       const box = card('ignored', pairKey(a, b), `${a} and ${b}`, restore);
       const partly = shapes.some((x) => shapes.some((y) => covers([a, b], x, y) && isChecked(x, y)));
@@ -648,7 +707,9 @@ function addBox(owner: number, base: string, size: number[], xyz: number[]) {
     shapeList(cfg, owner).push({ name, type: 'box', size: round(size), origin: { xyz: round(xyz) } });
     selected = shapeKey(owner, name);
   });
-  document.querySelector('.card.selected')?.scrollIntoView({ block: 'nearest' });
+  const added = document.querySelector('.card.selected');
+  added?.closest('details')?.setAttribute('open', '');
+  added?.scrollIntoView({ block: 'nearest' });
   document.querySelector<HTMLInputElement>('.card.selected input')?.select();
 }
 
@@ -750,6 +811,14 @@ addEventListener('drop', (e) => {
 });
 
 // ---------------------------------------------------------------- controls
+
+// Sections stay open or closed between visits.
+for (const section of document.querySelectorAll<HTMLDetailsElement>('aside details')) {
+  const key = `section:${section.id || section.querySelector('summary')!.firstChild!.textContent!.trim()}`;
+  const state = localStorage.getItem(key);
+  if (state) section.open = state === 'open';
+  section.addEventListener('toggle', () => localStorage.setItem(key, section.open ? 'open' : 'closed'));
+}
 
 $('plan').onclick = guard(makePlan);
 $('random').onclick = randomGoal;

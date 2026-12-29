@@ -4,7 +4,7 @@ import test from 'node:test';
 import { parse } from 'jsonc-parser';
 import { patchJson } from '../src/patch.ts';
 
-const read = (name) => readFileSync(new URL(`../../examples/${name}.json`, import.meta.url), 'utf8');
+const read = (name) => readFileSync(new URL(`../../core/tests/robots/${name}.json`, import.meta.url), 'utf8');
 /** Lines that differ, as [removed, added]. */
 const diff = (a, b) => {
   const [x, y] = [a.split('\n'), b.split('\n')];

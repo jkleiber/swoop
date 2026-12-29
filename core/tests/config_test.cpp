@@ -68,7 +68,7 @@ TEST(Config, MistakesAreReportedByField) {
 }
 
 TEST(Config, MotorPresetMatchesDatasheet) {
-  const Motor m = *loadConfigFile(std::string(EXAMPLES_DIR) + "/elevator_arm.json").model.dofs[1].motor;
+  const Motor m = *loadConfigFile(std::string(ROBOTS_DIR) + "/elevator_arm.json").model.dofs[1].motor;
   EXPECT_NEAR(m.max_voltage / m.resistance * m.kt, 7.09, 1e-9);  // stall torque
   // At free speed the motor draws its free current.
   EXPECT_NEAR((12 - 6000 * 2 * std::numbers::pi / 60 / m.kv) / m.resistance, 2.0, 1e-9);

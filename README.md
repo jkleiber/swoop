@@ -180,3 +180,7 @@ Limitations:
 
 STEP import uses [occt-import-js](https://github.com/kovacsv/occt-import-js) (LGPL-2.1), loaded as a
 separate file by the visualizer only.
+
+## License
+
+[MIT](LICENSE)

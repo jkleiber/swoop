@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <utility>
 
 #include "swoop/model.hpp"
 
@@ -49,13 +50,14 @@ void closestSegments(const Vec3& start1, const Vec3& end1, const Vec3& start2, c
   const double projection2 = direction2.dot(offset);
 
   // Solve for how far along each segment its closest point is, from 0 (start) to 1 (end).
+  // A segment shorter than 1e-7 m counts as a point.
   constexpr double kEps = 1e-14;
   double fraction1 = 0;
   double fraction2 = 0;
-  if (length1_sq <= kEps && length2_sq <= kEps) {
-    // both points
-  } else if (length1_sq <= kEps) {
-    fraction2 = std::clamp(projection2 / length2_sq, 0.0, 1.0);
+  if (length1_sq <= kEps) {
+    if (length2_sq > kEps) {
+      fraction2 = std::clamp(projection2 / length2_sq, 0.0, 1.0);
+    }
   } else {
     const double projection1 = direction1.dot(offset);
     if (length2_sq <= kEps) {
@@ -92,78 +94,85 @@ struct Vertex {
   Vec3 difference, point_a, point_b;  // difference = point_a - point_b
 };
 
-// Point of the simplex closest to the origin. Tries every sub-simplex, which is
-// at most 15 tiny solves and avoids the usual region bookkeeping.
-// Reduces the simplex to the supporting vertices. Returns the closest point.
-Vec3 reduceSimplex(std::array<Vertex, 4>& simplex, int& count, std::array<double, 4>& weights) {
-  // Best sub-simplex so far: its closest point, vertices and weights.
+using Weights = std::array<double, 4>;
+
+// Weights of the vertices that give the point closest to the origin, on the plane or line through
+// them. Returns false if that point is outside the vertices, or if they are degenerate.
+bool closestWeights(const std::array<const Vertex*, 4>& vertices, int size, Weights& weights) {
+  weights.fill(0);
+  if (size == 1) {
+    weights[0] = 1;
+    return true;
+  }
+
+  // Minimize the distance from the origin to base plus a weighted sum of the edges,
+  // by solving the normal equations. gram holds the dot products of the edges.
+  const Vec3& base = vertices[0]->difference;
+  const Vec3 edge1 = vertices[1]->difference - base;
+  const double gram11 = edge1.squaredNorm();
+  if (size == 2) {
+    if (gram11 <= 1e-24) {
+      return false;
+    }
+    weights[1] = -edge1.dot(base) / gram11;
+  } else if (size == 3) {
+    const Vec3 edge2 = vertices[2]->difference - base;
+    const double gram22 = edge2.squaredNorm();
+    const double gram12 = edge1.dot(edge2);
+    const double determinant = gram11 * gram22 - gram12 * gram12;
+    if (determinant <= 1e-12 * gram11 * gram22) {
+      return false;
+    }
+    const double target1 = -edge1.dot(base);
+    const double target2 = -edge2.dot(base);
+    weights[1] = (gram22 * target1 - gram12 * target2) / determinant;
+    weights[2] = (gram11 * target2 - gram12 * target1) / determinant;
+  } else {
+    const Vec3 edge2 = vertices[2]->difference - base;
+    const Vec3 edge3 = vertices[3]->difference - base;
+    const Vec3 normal23 = edge2.cross(edge3);
+    const double determinant = edge1.dot(normal23);
+    const double lengths_sq = gram11 * edge2.squaredNorm() * edge3.squaredNorm();
+    if (determinant * determinant <= 1e-12 * lengths_sq) {
+      return false;
+    }
+    weights[1] = -base.dot(normal23) / determinant;
+    weights[2] = -base.dot(edge3.cross(edge1)) / determinant;
+    weights[3] = -base.dot(edge1.cross(edge2)) / determinant;
+  }
+
+  weights[0] = 1 - weights[1] - weights[2] - weights[3];
+  return *std::min_element(weights.begin(), weights.begin() + size) >= 0;
+}
+
+// Returns the point of the simplex closest to the origin, and keeps only the vertices that
+// support it. Tries every sub-simplex, which is at most 15 tiny solves and avoids the usual
+// region bookkeeping.
+Vec3 reduceSimplex(std::array<Vertex, 4>& simplex, int& count, Weights& weights) {
   double best = kInf;
   Vec3 best_point = Vec3::Zero();
   int best_mask = 1;
-  std::array<double, 4> best_weights{};
+  Weights best_weights{};
   for (int mask = 1; mask < (1 << count); ++mask) {
-    int indices[4];
+    std::array<const Vertex*, 4> vertices{};
     int size = 0;
     for (int i = 0; i < count; ++i) {
       const bool included = (mask >> i) & 1;
       if (included) {
-        indices[size] = i;
+        vertices[size] = &simplex[i];
         ++size;
       }
     }
 
-    // Weights that give the point closest to the origin.
-    std::array<double, 4> trial_weights{};
-    if (size == 1) {
-      trial_weights[0] = 1;
-    } else {
-      // Minimize the distance from the origin to base plus a weighted sum of the edges,
-      // by solving the normal equations. gram holds the dot products of the edges.
-      const Vec3& base = simplex[indices[0]].difference;
-      const Vec3 edge1 = simplex[indices[1]].difference - base;
-      const double gram11 = edge1.squaredNorm();
-      const double target1 = -edge1.dot(base);
-      if (size == 2) {
-        if (gram11 <= 1e-24) {
-          continue;
-        }
-        trial_weights[1] = target1 / gram11;
-      } else {
-        const Vec3 edge2 = simplex[indices[2]].difference - base;
-        if (size == 3) {
-          const double gram22 = edge2.squaredNorm();
-          const double gram12 = edge1.dot(edge2);
-          const double target2 = -edge2.dot(base);
-          const double determinant = gram11 * gram22 - gram12 * gram12;
-          if (determinant <= 1e-12 * gram11 * gram22) {
-            continue;  // degenerate; a subset covers it
-          }
-          trial_weights[1] = (gram22 * target1 - gram12 * target2) / determinant;
-          trial_weights[2] = (gram11 * target2 - gram12 * target1) / determinant;
-        } else {
-          const Vec3 edge3 = simplex[indices[3]].difference - base;
-          const Vec3 normal23 = edge2.cross(edge3);
-          const double determinant = edge1.dot(normal23);
-          if (determinant * determinant <=
-              1e-12 * gram11 * edge2.squaredNorm() * edge3.squaredNorm()) {
-            continue;
-          }
-          trial_weights[1] = -base.dot(normal23) / determinant;
-          trial_weights[2] = -base.dot(edge3.cross(edge1)) / determinant;
-          trial_weights[3] = -base.dot(edge1.cross(edge2)) / determinant;
-        }
-      }
-
-      // A negative weight means the closest point is outside this sub-simplex.
-      trial_weights[0] = 1 - trial_weights[1] - trial_weights[2] - trial_weights[3];
-      if (*std::min_element(trial_weights.begin(), trial_weights.begin() + size) < 0) {
-        continue;
-      }
+    // Skipping is safe: a smaller sub-simplex holds the closest point.
+    Weights trial_weights;
+    if (!closestWeights(vertices, size, trial_weights)) {
+      continue;
     }
 
     Vec3 point = Vec3::Zero();
     for (int i = 0; i < size; ++i) {
-      point += trial_weights[i] * simplex[indices[i]].difference;
+      point += trial_weights[i] * vertices[i]->difference;
     }
     const double distance_sq = point.squaredNorm();
     if (distance_sq < best) {
@@ -192,7 +201,7 @@ Vec3 reduceSimplex(std::array<Vertex, 4>& simplex, int& count, std::array<double
 double gjk(const Box& box_a, const Box& box_b, Vec3& closest_a, Vec3& closest_b) {
   // Start from the difference of the two centres.
   std::array<Vertex, 4> simplex;
-  std::array<double, 4> weights{1, 0, 0, 0};
+  Weights weights{1, 0, 0, 0};
   int count = 1;
   simplex[0] = {box_a.center - box_b.center, box_a.center, box_b.center};
   Vec3 closest = simplex[0].difference;

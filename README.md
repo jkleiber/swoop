@@ -10,7 +10,7 @@ joints. Describe the arm once in JSON, then use it from C++, Java or the browser
 | `visualizer/` | Browser app running the same C++ core as WebAssembly, with CAD import |
 | `bindings/` | The JNI and WebAssembly glue |
 | `examples/` | Arm configurations; format in [docs/configuration.md](docs/configuration.md) |
-| `docs/` | [Configuration format](docs/configuration.md), [C++ architecture](docs/architecture.md) and [coding standards](docs/coding-standards.md) |
+| `docs/` | [Architecture](docs/architecture.md) and [coding standards](docs/coding-standards.md) |
 
 ## Core
 
@@ -25,29 +25,44 @@ ctest --test-dir build --parallel 8            # uses the robots in core/tests/r
 
 `cmake --workflow --preset dev` configures, builds and tests in one step (CMake 3.25+).
 
-### Editor setup
-
-`./scripts/setup-ide.sh` prepares code completion and live checks for any editor that uses
-[clangd](https://clangd.llvm.org/installation#editor-plugins). It installs the clang tools, downloads the C++ libraries
-and writes `build/compile_commands.json`. Run it again after pulling or adding a C++ file.
-
-VS Code does this by itself each time the folder opens. The first time, install the recommended clangd extension and
-allow automatic tasks when asked. `bindings/jni` needs a JDK, from `JAVA_HOME` or WPILib. Run `./scripts/setup-emsdk.sh` to
-include `bindings/wasm`.
+### Using the library
 
 ```cpp
 #include "swoop/config.hpp"
 
-swoop::Config config = swoop::loadConfigFile("arm.json");
-swoop::Planner planner(config.model, config.options);
-swoop::PlanResult result = planner.plan({.start_position = q0, .goal_position = q1});
-if (result.ok()) swoop::State s = result.trajectory.sample(0.1);  // position, velocity, acceleration
+const swoop::Config config = swoop::loadConfigFile("arm.json");
+const swoop::Planner planner(config.model, config.options);
+
+// One value per joint, in the order of the stages: metres or radians.
+swoop::VecX start(3), goal(3);
+start << 0.0, 1.2, 0.0;
+goal << 0.6, 0.4, -0.4;
+
+const swoop::PlanResult result = planner.plan({.start_position = start, .goal_position = goal});
+if (result.ok()) {
+  const swoop::State state = result.trajectory.sample(0.1);  // 0.1 s into the motion
+}
 ```
 
 To replan while moving, pass the position, velocity and acceleration sampled from the current
 trajectory as the start. If you only have encoder readings, set `start_velocity` and leave
 `start_acceleration` empty: the planner then assumes each joint is braking just enough to stop within
 its range.
+
+### Editor setup
+
+`./scripts/setup-ide.sh` prepares code completion and live checks for any editor that uses
+[clangd](https://clangd.llvm.org/installation#editor-plugins). It installs the clang tools, downloads
+the C++ libraries and writes `build/compile_commands.json`. It also needs either `uv` or Python 3
+with `venv`. Run it again after pulling. List a new file from `core/src` in `CMakeLists.txt`
+first.
+
+- **VS Code** runs the script each time the folder opens. The first time, install the recommended
+  extensions and allow automatic tasks when asked.
+- **Other editors**: set the clangd path to `.tools/clang/bin/clangd`.
+
+`bindings/jni` also needs a JDK, from `JAVA_HOME` or WPILib. `bindings/wasm` needs Emscripten, from
+`./scripts/setup-emsdk.sh`.
 
 ## Java
 
@@ -57,10 +72,10 @@ cd java
 ./gradlew publishToMavenLocal   # io.github.jkleiber:swoop-java:0.1.0
 ```
 
-`JAVA_HOME` must be a JDK 17 or newer.
+`JAVA_HOME` must be a JDK from 17 to 23. The build also needs CMake and a C++ compiler, as above.
 
-The jar also covers 64-bit ARM Linux, such as the FRC Systemcore, if the build finds a compiler for it;
-it warns if not. Either of these will do:
+The jar also covers 64-bit ARM Linux, such as the FRC Systemcore, if the build finds a compiler for it.
+On Linux and macOS it warns if not. Either of these will do:
 
 - WPILib's Systemcore compiler, in `~/wpilib/<year>/systemcore` or on the `PATH`. Its
   [releases](https://github.com/wpilibsuite/opensdk/releases) are named `arm64-systemcore-2027-<host>`.
@@ -75,10 +90,10 @@ var planner = new TrajectoryPlanner(ArmConfig.fromFile(Path.of("arm.json")));  /
 var pending = planner.planAsync(PlanRequest.of(JointState.atRest(0.0, 1.2, 0.0), 0.6, 0.4, -0.4));
 // ...in the control loop, once pending.isDone():
 PlanResult result = pending.join();
-result.trajectory().ifPresent(t -> follow(t.sample(secondsSinceStart)));
+result.trajectory().ifPresent(trajectory -> follow(trajectory.sample(secondsSinceStart)));
 ```
 
-If the arm is already moving, start from `trajectory.sample(t)`, or from
+If the arm is already moving, start from `trajectory.sample(seconds)`, or from
 `JointState.moving(position, velocity)` when all you have is encoder readings.
 
 `ArmConfig.builder(...)` assembles a configuration in code, for changing stages, limits or collision
@@ -87,7 +102,7 @@ rules at run time. Planning takes milliseconds or more, so keep it off the contr
 
 ## Visualizer
 
-Needs Node 22+.
+Needs Node 22.18+.
 
 ```sh
 ./scripts/setup-emsdk.sh        # once; installs Emscripten into .tools/
@@ -97,25 +112,30 @@ npm run wasm                    # after any change to the C++ code
 npm run dev
 ```
 
-Drop a configuration and its CAD files onto the page. STEP, STL, OBJ and glTF are supported, so any
-Onshape Part Studio export works. STEP is the best choice because it keeps units and part names.
+Drop a configuration and its CAD files onto the page. STEP, STL, OBJ and glTF are supported, and
+Onshape can export a Part Studio as any of them. STEP is the best choice because it keeps units and part names.
 Each part is assigned to a stage in one of two ways:
 
 - **from its joint**: the part's origin is the joint it turns or slides on.
 - **in robot position**: the part was drawn in place on the whole robot, with every joint at zero.
   This suits a Part Studio that contains several parts of the arm.
 
-Choosing a new goal during a move replans from the arm's current velocity and acceleration. "Start
-velocity" sets the speed by hand.
+Set a new goal and press "Move to goal" during a move to replan from the arm's current velocity and
+acceleration. "Start velocity" sets the speed by hand.
 
 "Joint limits" sets each joint's range, top speed and acceleration, in degrees or metres.
 
 Click a part's name in the side panel to highlight it in the 3D view.
 
-"Add collision box" fits a box around a whole part. "Fit box to a piece" fits one around whatever
-separate solid you click, such as one tube of a frame; "Add blank box" gives you one to size by hand. "Collision shapes" lists every shape in the
-configuration: select one to rename, resize or move it, or to attach it to another stage. Ignore and
-margin rules follow a renamed or moved shape, and are dropped when nothing they name is left.
+To add a collision shape to a part:
+
+- "Add collision box" fits a box around the whole part.
+- "Fit box to a piece" fits one around the separate solid you click, such as one tube of a frame.
+- "Add blank box" gives you one to size by hand.
+
+"Collision shapes" lists every shape in the configuration. Select one to rename, resize or move it, or
+to attach it to another stage. Ignore and margin rules follow a renamed or moved shape. They are dropped
+when nothing they name is left, or when both shapes end up on the same stage.
 
 "Ignored pairs" lists the shapes that are never checked against each other, each with a button to
 remove the rule.
@@ -136,18 +156,9 @@ file on the server, so it is not saved; use "Download". CAD dropped onto the pag
 
 ## How planning works
 
-Each motion is a uniform cubic B-spline. The planner uses k-order Markov optimization (KOMO) with
-k = 3: every cost and constraint touches at most four consecutive control points, so each Newton step
-solves a small banded system. The timestep is optimized along with the path, which makes motions close
-to time-optimal. Velocity, acceleration and jerk limits apply to the spline's control values, so they
-hold between knots too. Motor voltage and current limits use the arm's full rigid-body dynamics.
-
-If the straight joint-space path is blocked, an RRT-Connect search supplies other starting points and
-the fastest result wins.
-
-Every plan is then checked separately before it is returned. The collision check is continuous: it
-bounds how far the arm can move between samples, so it cannot miss a thin obstacle. A plan that fails
-is never returned.
+The planner optimizes the path and its duration together, starting from a straight line. If that is
+blocked or fails, it searches for a way around the obstacles. Every plan is then checked separately, and
+one that fails is never returned. See [Architecture](docs/architecture.md) for the details.
 
 Limitations:
 

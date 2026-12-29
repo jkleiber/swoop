@@ -1,6 +1,8 @@
 #include <gtest/gtest.h>
 
+#include <functional>
 #include <random>
+#include <stdexcept>
 
 #include "swoop/config.hpp"
 
@@ -71,6 +73,40 @@ TEST(Model, FollowerStageMovesWithLeader) {
   EXPECT_NEAR(kin.bodies[2].translation.z(), 1.3, 1e-12);  // carriage moves twice as far
 }
 
+TEST(Model, FinalizeRejectsBrokenModels) {
+  constexpr double kNan = std::numeric_limits<double>::quiet_NaN();
+  const std::vector<std::pair<const char*, std::function<void(RobotModel&)>>> mistakes = {
+      {"origin", [](RobotModel& model) { model.stages[2].origin.translation.x() = kNan; }},
+      {"origin", [](RobotModel& model) { model.stages[2].origin.rotation(0, 0) = kInf; }},
+      {"ratio", [](RobotModel& model) { model.stages[1].ratio = kNan; }},
+      {"offset", [](RobotModel& model) { model.stages[1].offset = kInf; }},
+      {"mass", [](RobotModel& model) { model.stages[2].mass = kInf; }},
+      {"centre of mass", [](RobotModel& model) { model.stages[2].com.y() = kNan; }},
+      {"inertia", [](RobotModel& model) { model.stages[2].inertia(1, 1) = kNan; }},
+      {"tube", [](RobotModel& model) { model.stages[2].shapes[0].pose.translation.x() = kNan; }},
+      {"tube", [](RobotModel& model) { model.stages[2].shapes[0].radius = kInf; }},
+      {"motor", [](RobotModel& model) { model.dofs[1].motor->torque_constant = kInf; }},
+      {"rotor", [](RobotModel& model) { model.dofs[1].motor->rotor_inertia = kInf; }},
+      {"pair", [](RobotModel& model) { model.pairs[0].body_b = 99; }},
+      {"pair", [](RobotModel& model) { model.pairs[0].body_a = -1; }},
+      {"pair", [](RobotModel& model) { model.pairs[0].shape_b = 99; }},
+      {"velocity", [](RobotModel& model) { model.dofs[0].limits.velocity = 0; }},
+      {"position", [](RobotModel& model) { model.dofs[0].limits.lower = 9; }},
+      {"parent", [](RobotModel& model) { model.stages[1].parent = 3; }},
+  };
+
+  for (const auto& [fragment, make_mistake] : mistakes) {
+    RobotModel model = example("elevator_arm.json");
+    make_mistake(model);
+    try {
+      model.finalize();
+      ADD_FAILURE() << "accepted a bad " << fragment;
+    } catch (const std::invalid_argument& error) {
+      EXPECT_NE(std::string(error.what()).find(fragment), std::string::npos) << error.what();
+    }
+  }
+}
+
 TEST(Model, StaticEffortSupportsGravity) {
   const RobotModel model = example("elevator_arm.json");
   const VecX position = VecX::Zero(3);
@@ -80,8 +116,9 @@ TEST(Model, StaticEffortSupportsGravity) {
   VecX effort;
   model.inverseDynamics(model.forward(position), zero, zero, effort);
   constexpr double kGravity = 9.81;
-  EXPECT_NEAR(effort[0], kGravity * (3.0 + 2 * (2.0 + 2.5 + 1.5)),
-              1e-9);  // carriage has 2:1 travel
+
+  // The carriage and all it carries move twice as far as the elevator joint, so count double.
+  EXPECT_NEAR(effort[0], kGravity * (3.0 + 2 * (2.0 + 2.5 + 1.5)), 1e-9);
   EXPECT_NEAR(effort[1], kGravity * (2.5 * 0.25 + 1.5 * 0.65), 1e-9);
   EXPECT_NEAR(effort[2], kGravity * 1.5 * 0.10, 1e-9);
 }

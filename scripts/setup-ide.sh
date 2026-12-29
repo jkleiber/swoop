@@ -9,4 +9,6 @@ cd "$(dirname "$0")/.."
 if [ ! -e .tools/clang/.installed ] || [ scripts/setup-clang-tools.sh -nt .tools/clang/.installed ]; then
   ./scripts/setup-clang-tools.sh
 fi
-cmake --preset dev
+
+# Without the preset, a build folder set to Debug stays that way.
+cmake -S . -B build

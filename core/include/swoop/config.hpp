@@ -13,7 +13,7 @@ struct Config {
 
 /// Parses the JSON arm configuration described in docs/configuration.md.
 /// Throws std::invalid_argument naming the offending field.
-Config parseConfig(const std::string& json);
+Config parseConfig(const std::string& json_text);
 Config loadConfigFile(const std::string& path);
 
 }  // namespace swoop

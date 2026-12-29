@@ -7,7 +7,21 @@
 
 namespace swoop {
 
-Validation validateLimits(const RobotModel& model, const Trajectory& traj) {
+std::string percent(double ratio) {
+  const long rounded = std::lround(100 * std::min(ratio, 1e6));
+  return std::to_string(rounded) + "%";
+}
+
+std::vector<Limits> jointLimits(const RobotModel& model) {
+  std::vector<Limits> limits;
+  for (const Dof& dof : model.dofs) {
+    limits.push_back(dof.limits);
+  }
+  return limits;
+}
+
+Validation validateLimits(const RobotModel& model, const std::vector<Limits>& limits,
+                          const Trajectory& trajectory) {
   const int joint_count = model.numDofs();
 
   Validation validation;
@@ -19,56 +33,52 @@ Validation validateLimits(const RobotModel& model, const Trajectory& traj) {
   validation.stator_current = VecX::Zero(joint_count);
   validation.supply_current = VecX::Zero(joint_count);
 
-  // Sample the motion between knots as well as at them.
+  auto raise = [](double& peak, double value) { peak = std::max(peak, value); };
+  const double segment_time = trajectory.segmentTime();
+  const bool has_motors = model.hasMotors();
   Kinematics kin;
   VecX effort;
-  constexpr int kSub = 4;
-  const bool motors = std::any_of(model.dofs.begin(), model.dofs.end(),
-                                  [](const Dof& dof) { return dof.motor.has_value(); });
-  const double segment_time = traj.segmentTime();
-  for (int k = 0; k <= traj.segments() * kSub; ++k) {
-    const State state = traj.sample(k * segment_time / kSub);
-    if (motors) {
+
+  // Position, velocity and motor load can peak between knots, so look there too.
+  constexpr int kSamplesPerSegment = 4;
+  for (int i = 0; i <= trajectory.segments() * kSamplesPerSegment; ++i) {
+    const State state = trajectory.sample(i * segment_time / kSamplesPerSegment);
+    if (has_motors) {
       model.forward(state.position, kin);
       model.inverseDynamics(kin, state.velocity, state.acceleration, effort);
     }
 
     for (int joint = 0; joint < joint_count; ++joint) {
-      const Limits& limits = model.dofs[joint].limits;
-
+      const Limits& joint_limits = limits[joint];
       const double position = state.position[joint];
-      validation.position_violation[joint] = std::max(
-          {validation.position_violation[joint], limits.lower - position, position - limits.upper});
-      validation.velocity[joint] =
-          std::max(validation.velocity[joint], std::abs(state.velocity[joint]) / limits.velocity);
-      validation.acceleration[joint] =
-          std::max(validation.acceleration[joint],
-                   std::abs(state.acceleration[joint]) / limits.acceleration);
+      const double velocity = state.velocity[joint];
+      const double acceleration = state.acceleration[joint];
+      raise(validation.position_violation[joint], joint_limits.lower - position);
+      raise(validation.position_violation[joint], position - joint_limits.upper);
+      raise(validation.velocity[joint], std::abs(velocity) / joint_limits.velocity);
+      raise(validation.acceleration[joint], std::abs(acceleration) / joint_limits.acceleration);
 
       if (const auto& motor = model.dofs[joint].motor) {
-        const MotorPoint operating_point = motorPoint(*motor, effort[joint], state.velocity[joint]);
+        const MotorPoint operating_point = motorPoint(*motor, effort[joint], velocity);
+        raise(validation.voltage[joint], std::abs(operating_point.voltage) / motor->max_voltage);
+        raise(validation.stator_current[joint],
+              std::abs(operating_point.current) / motor->max_stator_current);
 
-        // Ratios to the limits, so 1 means at the limit.
-        const double voltage = std::abs(operating_point.voltage) / motor->max_voltage;
-        const double stator = std::abs(operating_point.current) / motor->max_stator_current;
-        const double supply = operating_point.supply / motor->max_supply_current;
-        validation.voltage[joint] = std::max(validation.voltage[joint], voltage);
-        validation.stator_current[joint] = std::max(validation.stator_current[joint], stator);
-        validation.supply_current[joint] = std::max(validation.supply_current[joint], supply);
+        // Not the absolute value: feeding current back to the battery is not limited.
+        raise(validation.supply_current[joint], operating_point.supply / motor->max_supply_current);
       }
     }
   }
 
   // Jerk is constant within a segment, so it needs no sampling.
-  const MatX& points = traj.controlPoints();
+  const MatX& points = trajectory.controlPoints();
   if (segment_time > 0) {
-    for (int i = 0; i < traj.segments(); ++i) {
+    for (int i = 0; i < trajectory.segments(); ++i) {
       for (int joint = 0; joint < joint_count; ++joint) {
         const double third_difference = points(joint, i + 3) - 3 * points(joint, i + 2) +
                                         3 * points(joint, i + 1) - points(joint, i);
         const double jerk = third_difference / (segment_time * segment_time * segment_time);
-        validation.jerk[joint] =
-            std::max(validation.jerk[joint], std::abs(jerk) / model.dofs[joint].limits.jerk);
+        raise(validation.jerk[joint], std::abs(jerk) / limits[joint].jerk);
       }
     }
   }
@@ -81,11 +91,12 @@ Validation validateLimits(const RobotModel& model, const Trajectory& traj) {
     if (worst <= 1 + kLimitTolerance || !validation.within_limits) {
       return;
     }
+
     validation.within_limits = false;
-    const int percentage = static_cast<int>(std::lround(100 * worst));
-    validation.message = model.dofs[joint].name + " exceeds its " + what + " limit (" +
-                         std::to_string(percentage) + "%)";
+    validation.message =
+        model.dofs[joint].name + " exceeds its " + what + " limit (" + percent(worst) + ")";
   };
+
   int joint;
   if (validation.position_violation.maxCoeff(&joint) > kPositionTolerance) {
     validation.within_limits = false;

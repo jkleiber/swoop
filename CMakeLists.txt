@@ -1,4 +1,7 @@
 cmake_minimum_required(VERSION 3.22)
+if(POLICY CMP0135)
+  cmake_policy(SET CMP0135 NEW)  # a changed download URL rebuilds what was made from the old one
+endif()
 project(swoop VERSION 0.1.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
@@ -10,7 +13,7 @@ if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
   set(CMAKE_BUILD_TYPE Release CACHE STRING "" FORCE)
 endif()
 
-option(SWOOP_BUILD_TESTS "Build the C++ tests, benchmark and CLI" ${PROJECT_IS_TOP_LEVEL})
+option(SWOOP_BUILD_TESTS "Build the C++ tests and benchmark" ${PROJECT_IS_TOP_LEVEL})
 option(SWOOP_BUILD_JNI "Build the JNI library for the Java package" OFF)
 
 # Header-only dependencies are pinned and fetched so every target (desktop,
@@ -25,6 +28,7 @@ FetchContent_Declare(json
 FetchContent_MakeAvailable(eigen json)
 
 add_library(swoop STATIC
+  core/src/attempts.cpp
   core/src/clearance.cpp
   core/src/config.cpp
   core/src/diagnose.cpp
@@ -34,6 +38,7 @@ add_library(swoop STATIC
   core/src/optimizer.cpp
   core/src/path_search.cpp
   core/src/planner.cpp
+  core/src/request.cpp
   core/src/seeds.cpp
   core/src/trajectory.cpp)
 add_library(swoop::swoop ALIAS swoop)
@@ -45,7 +50,10 @@ if(NOT MSVC)
 endif()
 
 if(EMSCRIPTEN)
-  add_subdirectory(bindings/wasm)
+  # Writes into visualizer/src/wasm, so projects that embed this one do not build it.
+  if(PROJECT_IS_TOP_LEVEL)
+    add_subdirectory(bindings/wasm)
+  endif()
 elseif(SWOOP_BUILD_JNI)
   add_subdirectory(bindings/jni)
 endif()
@@ -57,9 +65,10 @@ if(SWOOP_BUILD_TESTS AND NOT EMSCRIPTEN)
   set(INSTALL_GTEST OFF CACHE BOOL "" FORCE)
   FetchContent_MakeAvailable(googletest)
   add_executable(swoop_tests core/tests/geometry_test.cpp core/tests/model_test.cpp
-                               core/tests/config_test.cpp core/tests/planner_test.cpp)
+                               core/tests/config_test.cpp core/tests/planner_test.cpp
+                               core/tests/solver_test.cpp core/tests/trajectory_test.cpp)
   target_link_libraries(swoop_tests PRIVATE swoop GTest::gtest_main)
-  target_compile_definitions(swoop_tests PRIVATE ROBOTS_DIR="${CMAKE_SOURCE_DIR}/core/tests/robots")
+  target_compile_definitions(swoop_tests PRIVATE ROBOTS_DIR="${PROJECT_SOURCE_DIR}/core/tests/robots")
   include(GoogleTest)
   gtest_discover_tests(swoop_tests)
 

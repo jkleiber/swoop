@@ -1,5 +1,6 @@
-// JavaScript interface to the planner. Calls that can fail on user input return
-// an object with an `error` string instead of throwing.
+// JavaScript interface to the planner. Bad input is reported in the return value instead of thrown:
+// load() returns { error }, plan() returns ok = false with a message, and a position with the wrong
+// number of joints makes poses() return null and contacts() return an empty list.
 #include <emscripten/bind.h>
 #include <emscripten/val.h>
 

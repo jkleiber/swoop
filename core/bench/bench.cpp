@@ -5,6 +5,8 @@
 #include <cstdlib>
 #include <map>
 #include <random>
+#include <string>
+#include <vector>
 
 #include "swoop/config.hpp"
 
@@ -24,10 +26,9 @@ int main(int argc, char** argv) {
     const Planner planner(config.model, config.options);
     const RobotModel& model = planner.model();
 
-    // sample() returns a random collision-free pose. The fixed seed repeats the same poses.
-    std::mt19937 rng(42);
+    std::mt19937 rng(42);  // a fixed seed, so that every run plans the same moves
     std::uniform_real_distribution<double> unit(0, 1);
-    auto sample = [&] {
+    auto free_pose = [&] {
       VecX pose(model.numDofs());
       do {
         for (int joint = 0; joint < model.numDofs(); ++joint) {
@@ -43,8 +44,8 @@ int main(int argc, char** argv) {
     double duration = 0;
     long iterations = 0;
     for (int i = 0; i < count; ++i) {
-      const VecX start = sample();
-      const VecX goal = sample();
+      const VecX start = free_pose();
+      const VecX goal = free_pose();
       const PlanResult result = planner.plan({.start_position = start, .goal_position = goal});
 
       const std::string outcome = result.ok() ? "success" : result.message;

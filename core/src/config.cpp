@@ -1,5 +1,8 @@
 #include "swoop/config.hpp"
 
+#include <algorithm>
+#include <cctype>
+#include <cmath>
 #include <fstream>
 #include <initializer_list>
 #include <map>
@@ -8,6 +11,7 @@
 #include <set>
 #include <sstream>
 #include <stdexcept>
+#include <utility>
 
 namespace swoop {
 namespace {
@@ -37,34 +41,33 @@ class Node {
     }
   }
 
-  // has(): is the field present. at(): its full path, for error messages.
-  bool has(const char* key) const { return value_.contains(key); }
-  std::string at(const char* key) const { return path_ + "." + key; }
   const std::string& path() const { return path_; }
+  std::string fieldPath(const char* key) const { return path_ + "." + key; }
+  bool has(const char* key) const { return value_.contains(key); }
   const json& raw(const char* key) const {
     if (!has(key)) {
-      fail(at(key), "required field is missing");
+      fail(fieldPath(key), "required field is missing");
     }
     return value_.at(key);
   }
 
   // Typed getters. They fail with the field's path if the type is wrong.
-  double num(const char* key) const { return number(raw(key), at(key)); }
+  double num(const char* key) const { return number(raw(key), fieldPath(key)); }
   double num(const char* key, double fallback) const { return has(key) ? num(key) : fallback; }
-  std::string str(const char* key) const { return string(raw(key), at(key)); }
+  std::string str(const char* key) const { return string(raw(key), fieldPath(key)); }
   std::string str(const char* key, const std::string& fallback) const {
     return has(key) ? str(key) : fallback;
   }
   Vec3 vec3(const char* key, const Vec3& fallback) const {
-    return has(key) ? toVec3(raw(key), at(key)) : fallback;
+    return has(key) ? toVec3(raw(key), fieldPath(key)) : fallback;
   }
-  Vec3 vec3(const char* key) const { return toVec3(raw(key), at(key)); }
+  Vec3 vec3(const char* key) const { return toVec3(raw(key), fieldPath(key)); }
   Pose pose(const char* key) const {
     Pose pose;
     if (!has(key)) {
       return pose;
     }
-    const Node node(raw(key), at(key), {"xyz", "rpy"});
+    const Node node(raw(key), fieldPath(key), {"xyz", "rpy"});
     pose.translation = node.vec3("xyz", Vec3::Zero());
     pose.rotation = rpyToMatrix(node.vec3("rpy", Vec3::Zero()));
     return pose;
@@ -94,11 +97,44 @@ class Node {
   std::string path_;
 };
 
+// Reads a whole number from `min` to a million.
+int integer(const Node& node, const char* key, int fallback, int min) {
+  constexpr int kMax = 1'000'000;
+  const double value = node.num(key, fallback);
+  if (value != std::floor(value) || value < min || value > kMax) {
+    fail(node.fieldPath(key),
+         "expected a whole number from " + std::to_string(min) + " to " + std::to_string(kMax));
+  }
+  return static_cast<int>(value);
+}
+
 const json& array(const json& value, const std::string& path) {
   if (!value.is_array()) {
     fail(path, "expected an array");
   }
   return value;
+}
+
+// Reads a stage or shape name. The Java binding separates names with line breaks, and names appear
+// in messages, so control characters are refused.
+std::string parseName(const std::string& name, const std::string& path) {
+  const bool has_control = std::any_of(name.begin(), name.end(), [](unsigned char character) {
+    return std::iscntrl(character) != 0;
+  });
+  if (name.empty() || has_control) {
+    fail(path, "a name cannot be empty or contain line breaks or other control characters");
+  }
+  return name;
+}
+
+// Without this, a sphere with an `origin` would be accepted and left at the wrong place.
+void rejectFields(const Node& node, const std::string& type,
+                  std::initializer_list<const char*> fields) {
+  for (const char* field : fields) {
+    if (node.has(field)) {
+      fail(node.fieldPath(field), "does not apply to a " + type);
+    }
+  }
 }
 
 std::vector<Shape> parseShapes(const json& value, const std::string& path) {
@@ -108,40 +144,80 @@ std::vector<Shape> parseShapes(const json& value, const std::string& path) {
     const std::string item_path = path + "[" + std::to_string(i) + "]";
     const Node node(value[i], item_path,
                     {"name", "type", "radius", "center", "from", "to", "size", "origin"});
-    const std::string name = node.str("name", "shape" + std::to_string(i));
+    const std::string name =
+        parseName(node.str("name", "shape" + std::to_string(i)), node.fieldPath("name"));
     const std::string type = node.str("type");
     if (!names.insert(name).second) {
       fail(item_path, "duplicate shape name '" + name + "'");
     }
 
     if (type == "sphere") {
+      rejectFields(node, type, {"from", "to", "size", "origin"});
       out.push_back(Shape::sphere(name, node.vec3("center", Vec3::Zero()), node.num("radius")));
     } else if (type == "capsule") {
+      rejectFields(node, type, {"center", "size", "origin"});
       out.push_back(Shape::capsule(name, node.vec3("from"), node.vec3("to"), node.num("radius")));
     } else if (type == "box") {
+      rejectFields(node, type, {"center", "from", "to"});
       out.push_back(Shape::box(name, node.vec3("size"), node.pose("origin")));
       out.back().radius = node.num("radius", 0);
     } else {
-      fail(node.at("type"), "unknown shape '" + type + "' (sphere, capsule or box)");
+      fail(node.fieldPath("type"), "unknown shape '" + type + "' (sphere, capsule or box)");
     }
   }
   return out;
 }
 
-struct MotorPreset {
-  double stall_torque, stall_current, free_current, free_rpm;
+// What a motor's datasheet says, in N*m, A, rad/s and V.
+struct MotorDatasheet {
+  double stall_torque, stall_current, free_current, free_speed, nominal_voltage;
 };
 
-// 12 V datasheet values, matching WPILib's DCMotor.
-const std::map<std::string, MotorPreset>& motorPresets() {
-  static const std::map<std::string, MotorPreset> presets = {
-      {"kraken_x60", {7.09, 366, 2, 6000}},   {"kraken_x60_foc", {9.37, 483, 2, 5800}},
-      {"kraken_x44", {4.11, 279, 2, 7758}},   {"kraken_x44_foc", {5.01, 329, 2, 7368}},
-      {"falcon_500", {4.69, 257, 1.5, 6380}}, {"falcon_500_foc", {5.84, 304, 1.5, 6080}},
-      {"neo", {2.6, 105, 1.8, 5676}},         {"neo_550", {0.97, 100, 1.4, 11000}},
-      {"neo_vortex", {3.60, 211, 3.6, 6784}}, {"minion", {3.17, 211, 2, 7704}},
+// WPILib's DCMotor values, which are for 12 V and give the free speed in rpm.
+const std::map<std::string, MotorDatasheet>& motorPresets() {
+  auto preset = [](double stall_torque, double stall_current, double free_current,
+                   double free_rpm) -> MotorDatasheet {
+    return {stall_torque, stall_current, free_current, free_rpm * 2 * std::numbers::pi / 60, 12};
+  };
+  static const std::map<std::string, MotorDatasheet> presets = {
+      {"kraken_x60", preset(7.09, 366, 2, 6000)},
+      {"kraken_x60_foc", preset(9.37, 483, 2, 5800)},
+      {"kraken_x44", preset(4.11, 279, 2, 7758)},
+      {"kraken_x44_foc", preset(5.01, 329, 2, 7368)},
+      {"falcon_500", preset(4.69, 257, 1.5, 6380)},
+      {"falcon_500_foc", preset(5.84, 304, 1.5, 6080)},
+      {"neo", preset(2.6, 105, 1.8, 5676)},
+      {"neo_550", preset(0.97, 100, 1.4, 11000)},
+      {"neo_vortex", preset(3.60, 211, 3.6, 6784)},
+      {"minion", preset(3.17, 211, 2, 7704)},
   };
   return presets;
+}
+
+// A preset replaces the datasheet fields, so those are not read when "type" is given.
+MotorDatasheet parseDatasheet(const Node& node) {
+  if (!node.has("type")) {
+    return {.stall_torque = node.num("stall_torque"),
+            .stall_current = node.num("stall_current"),
+            .free_current = node.num("free_current", 0),
+            .free_speed = node.num("free_speed"),
+            .nominal_voltage = node.num("nominal_voltage", 12)};
+  }
+
+  const std::string type = node.str("type");
+  const auto entry = motorPresets().find(type);
+  if (entry != motorPresets().end()) {
+    return entry->second;
+  }
+
+  std::string known;
+  for (const auto& [name, _] : motorPresets()) {
+    if (!known.empty()) {
+      known += ", ";
+    }
+    known += name;
+  }
+  fail(node.fieldPath("type"), "unknown motor '" + type + "' (known: " + known + ")");
 }
 
 Motor parseMotor(const json& value, const std::string& path) {
@@ -151,52 +227,22 @@ Motor parseMotor(const json& value, const std::string& path) {
        "count", "gear_ratio", "drum_radius", "efficiency", "rotor_inertia", "bus_voltage",
        "max_voltage", "stator_current", "supply_current"});
 
-  // A preset replaces the datasheet fields, so those are not read when "type" is given.
-  double torque, stall, free, speed, volts;
-  if (node.has("type")) {
-    const auto entry = motorPresets().find(node.str("type"));
-    if (entry == motorPresets().end()) {
-      std::string known;
-      for (const auto& [name, _] : motorPresets()) {
-        if (!known.empty()) {
-          known += ", ";
-        }
-        known += name;
-      }
-      fail(node.at("type"), "unknown motor '" + node.str("type") + "' (known: " + known + ")");
-    }
-
-    // Presets are 12 V values, with the speed in rpm.
-    const MotorPreset& preset = entry->second;
-    torque = preset.stall_torque;
-    stall = preset.stall_current;
-    free = preset.free_current;
-    speed = preset.free_rpm * 2 * std::numbers::pi / 60;
-    volts = 12;
-  } else {
-    torque = node.num("stall_torque");
-    stall = node.num("stall_current");
-    free = node.num("free_current", 0);
-    speed = node.num("free_speed");
-    volts = node.num("nominal_voltage", 12);
-  }
-
+  const MotorDatasheet datasheet = parseDatasheet(node);
   Motor motor;
-  motor.torque_constant = torque / stall;
-  motor.resistance = volts / stall;
-  motor.velocity_constant = speed / (volts - motor.resistance * free);
+  motor.torque_constant = datasheet.stall_torque / datasheet.stall_current;
+  motor.resistance = datasheet.nominal_voltage / datasheet.stall_current;
 
-  const double count = node.num("count", 1);
-  motor.count = static_cast<int>(count);
-  if (motor.count != count || motor.count < 1) {
-    fail(node.at("count"), "expected a positive integer");
-  }
+  // At free speed, the resistance still drops a little of the voltage.
+  motor.velocity_constant = datasheet.free_speed /
+                            (datasheet.nominal_voltage - motor.resistance * datasheet.free_current);
+
+  motor.count = integer(node, "count", 1, 1);
 
   // Gearing in motor radians per joint unit. A drum radius converts it to metres.
   motor.gearing = node.num("gear_ratio", 1);
   if (node.has("drum_radius")) {
     if (node.num("drum_radius") <= 0) {
-      fail(node.at("drum_radius"), "must be > 0");
+      fail(node.fieldPath("drum_radius"), "must be > 0");
     }
     motor.gearing /= node.num("drum_radius");
   }
@@ -240,13 +286,13 @@ void parseStages(const json& list, RobotModel& model) {
                      "mass", "com", "inertia", "collision", "visual"});
 
     Stage stage;
-    stage.name = node.str("name");
+    stage.name = parseName(node.str("name"), node.fieldPath("name"));
     if (stage.name == "base" || stage.name == "world" ||
         stage.name.find('/') != std::string::npos) {
-      fail(node.at("name"), "'" + stage.name + "' is reserved or contains '/'");
+      fail(node.fieldPath("name"), "'" + stage.name + "' is reserved or contains '/'");
     }
     if (index.count(stage.name)) {
-      fail(node.at("name"), "duplicate stage name '" + stage.name + "'");
+      fail(node.fieldPath("name"), "duplicate stage name '" + stage.name + "'");
     }
 
     const std::string type = node.str("type");
@@ -255,7 +301,7 @@ void parseStages(const json& list, RobotModel& model) {
     } else if (type == "rotational") {
       stage.type = JointType::Rotational;
     } else {
-      fail(node.at("type"), "expected 'linear' or 'rotational'");
+      fail(node.fieldPath("type"), "expected 'linear' or 'rotational'");
     }
 
     // Set the parent: the previous stage, or the one named.
@@ -272,7 +318,7 @@ void parseStages(const json& list, RobotModel& model) {
       if (parent == "base") {
         stage.parent = -1;
       } else {
-        stage.parent = stage_named(parent, node.at("parent"));
+        stage.parent = stage_named(parent, node.fieldPath("parent"));
       }
     }
 
@@ -281,10 +327,10 @@ void parseStages(const json& list, RobotModel& model) {
     stage.mass = node.num("mass", 0);
     stage.com = node.vec3("com", Vec3::Zero());
     if (node.has("inertia")) {
-      stage.inertia = parseInertia(node.raw("inertia"), node.at("inertia"));
+      stage.inertia = parseInertia(node.raw("inertia"), node.fieldPath("inertia"));
     }
     if (node.has("collision")) {
-      stage.shapes = parseShapes(node.raw("collision"), node.at("collision"));
+      stage.shapes = parseShapes(node.raw("collision"), node.fieldPath("collision"));
     }
 
     if (node.has("follow")) {
@@ -292,8 +338,9 @@ void parseStages(const json& list, RobotModel& model) {
         fail(path, "a stage with 'follow' cannot have its own limits or motor");
       }
 
-      const Node follow(node.raw("follow"), node.at("follow"), {"stage", "ratio", "offset"});
-      const Stage& leader = model.stages[stage_named(follow.str("stage"), follow.at("stage"))];
+      const Node follow(node.raw("follow"), node.fieldPath("follow"), {"stage", "ratio", "offset"});
+      const Stage& leader =
+          model.stages[stage_named(follow.str("stage"), follow.fieldPath("stage"))];
 
       // Express this stage in terms of the leader's joint.
       const double ratio = follow.num("ratio", 1);
@@ -301,24 +348,24 @@ void parseStages(const json& list, RobotModel& model) {
       stage.ratio = ratio * leader.ratio;
       stage.offset = ratio * leader.offset + follow.num("offset", 0);
     } else {
-      const Node limits(node.raw("limits"), node.at("limits"),
+      const Node limits(node.raw("limits"), node.fieldPath("limits"),
                         {"position", "velocity", "acceleration", "jerk"});
 
       const json& range = limits.raw("position");
       if (!range.is_array() || range.size() != 2) {
-        fail(limits.at("position"), "expected [min, max]");
+        fail(limits.fieldPath("position"), "expected [min, max]");
       }
 
       Dof dof;
       dof.name = stage.name;
-      dof.limits.lower = Node::number(range[0], limits.at("position"));
-      dof.limits.upper = Node::number(range[1], limits.at("position"));
+      dof.limits.lower = Node::number(range[0], limits.fieldPath("position"));
+      dof.limits.upper = Node::number(range[1], limits.fieldPath("position"));
       dof.limits.velocity = limits.num("velocity");
       dof.limits.acceleration = limits.num("acceleration");
       dof.limits.jerk = limits.num("jerk", kInf);
 
       if (node.has("motor")) {
-        dof.motor = parseMotor(node.raw("motor"), node.at("motor"));
+        dof.motor = parseMotor(node.raw("motor"), node.fieldPath("motor"));
       }
       stage.dof = model.numDofs();
       model.dofs.push_back(dof);
@@ -334,6 +381,99 @@ struct ShapeId {
   auto operator<=>(const ShapeId&) const = default;
 };
 
+// The margin of every pair to check. The lower id comes first.
+using PairMargins = std::map<std::pair<ShapeId, ShapeId>, double>;
+
+std::pair<ShapeId, ShapeId> orderedPair(const ShapeId& first, const ShapeId& second) {
+  if (second < first) {
+    return {second, first};
+  }
+  return {first, second};
+}
+
+std::vector<ShapeId> allShapes(const RobotModel& model) {
+  std::vector<ShapeId> out;
+  for (int body = 0; body <= static_cast<int>(model.stages.size()); ++body) {
+    for (int shape = 0; shape < static_cast<int>(model.shapesOf(body).size()); ++shape) {
+      out.push_back({body, shape});
+    }
+  }
+  return out;
+}
+
+// The shapes that a selector names: "stage", "stage/shape", "base[/shape]" or "world[/obstacle]".
+std::vector<ShapeId> selectShapes(const RobotModel& model, const json& value,
+                                  const std::string& path) {
+  // Without a slash it means every shape.
+  const std::string text = Node::string(value, path);
+  const auto slash = text.find('/');
+  const std::string wanted_owner = text.substr(0, slash);
+  const bool whole_body = slash == std::string::npos;
+  const std::string wanted_name = whole_body ? "" : text.substr(slash + 1);
+
+  std::vector<ShapeId> out;
+  for (const ShapeId& shape_id : allShapes(model)) {
+    const Shape& shape = model.shapesOf(shape_id.body)[shape_id.shape];
+    const std::string owner = shape.obstacle ? "world" : model.bodyName(shape_id.body);
+    if (owner == wanted_owner && (whole_body || shape.name == wanted_name)) {
+      out.push_back(shape_id);
+    }
+  }
+  if (out.empty()) {
+    fail(path, "'" + text + "' matches no collision shape");
+  }
+  return out;
+}
+
+// Every pair of shapes on different bodies. Stages joined by a joint are included: they can fold
+// into each other.
+PairMargins everyPair(const RobotModel& model, double margin) {
+  const std::vector<ShapeId> shapes = allShapes(model);
+  PairMargins out;
+  for (const ShapeId& first : shapes) {
+    for (const ShapeId& second : shapes) {
+      if (first < second && first.body != second.body) {
+        out[{first, second}] = margin;
+      }
+    }
+  }
+  return out;
+}
+
+// Applies the "ignore" rules: each removes every combination of the shapes its two names match.
+void removeIgnored(const RobotModel& model, const json& list, const std::string& path,
+                   PairMargins& pairs) {
+  for (size_t i = 0; i < array(list, path).size(); ++i) {
+    const std::string item_path = path + "[" + std::to_string(i) + "]";
+    if (!list[i].is_array() || list[i].size() != 2) {
+      fail(item_path, "expected a pair of names");
+    }
+
+    for (const ShapeId& first : selectShapes(model, list[i][0], item_path)) {
+      for (const ShapeId& second : selectShapes(model, list[i][1], item_path)) {
+        pairs.erase(orderedPair(first, second));
+      }
+    }
+  }
+}
+
+// Applies the "pairs" rules, which add pairs or replace their margin.
+void addListed(const RobotModel& model, const json& list, const std::string& path,
+               double default_margin, PairMargins& pairs) {
+  for (size_t i = 0; i < array(list, path).size(); ++i) {
+    const Node rule(list[i], path + "[" + std::to_string(i) + "]", {"a", "b", "margin"});
+    const double margin = rule.num("margin", default_margin);
+    for (const ShapeId& first : selectShapes(model, rule.raw("a"), rule.fieldPath("a"))) {
+      for (const ShapeId& second : selectShapes(model, rule.raw("b"), rule.fieldPath("b"))) {
+        if (first.body == second.body) {
+          fail(rule.path(), "both sides are on the same rigid body");
+        }
+        pairs[orderedPair(first, second)] = margin;
+      }
+    }
+  }
+}
+
 void parseCollision(const json& root, RobotModel& model) {
   static const json empty = json::object();
   const json& section = root.contains("collision") ? root["collision"] : empty;
@@ -341,110 +481,24 @@ void parseCollision(const json& root, RobotModel& model) {
   const double margin = node.num("margin", 0.01);
   const std::string mode = node.str("default", "all");
   if (mode != "all" && mode != "none") {
-    fail(node.at("default"), "expected 'all' or 'none'");
+    fail(node.fieldPath("default"), "expected 'all' or 'none'");
   }
 
-  std::vector<ShapeId> ids;
-  for (int body = 0; body <= static_cast<int>(model.stages.size()); ++body) {
-    for (int shape = 0; shape < static_cast<int>(model.shapesOf(body).size()); ++shape) {
-      ids.push_back({body, shape});
-    }
-  }
-  const auto is_world = [&](const ShapeId& shape_id) {
-    return model.shapesOf(shape_id.body)[shape_id.shape].obstacle;
-  };
-
-  // A selector is "stage", "stage/shape", "base[/shape]" or "world[/obstacle]".
-  auto select = [&](const json& value, const std::string& path) {
-    // Split "body/shape". Without a slash it means every shape.
-    const std::string text = Node::string(value, path);
-    const auto slash = text.find('/');
-    const std::string body = text.substr(0, slash);
-    const bool whole_body = slash == std::string::npos;
-    const std::string shape = whole_body ? "" : text.substr(slash + 1);
-
-    std::vector<ShapeId> out;
-    for (const ShapeId& shape_id : ids) {
-      const std::string owner = is_world(shape_id) ? "world" : model.bodyName(shape_id.body);
-      const std::string& name = model.shapesOf(shape_id.body)[shape_id.shape].name;
-      if (owner == body && (whole_body || name == shape)) {
-        out.push_back(shape_id);
-      }
-    }
-    if (out.empty()) {
-      fail(path, "'" + text + "' matches no collision shape");
-    }
-    return out;
-  };
-
-  // Sort the two ids, so either order gives the same key.
-  auto ordered = [](ShapeId first, ShapeId second) {
-    if (second < first) {
-      std::swap(first, second);
-    }
-    return std::pair{first, second};
-  };
-
-  // "all": start with every pair on different bodies. "none": start empty.
-  std::map<std::pair<ShapeId, ShapeId>, double> pairs;
+  PairMargins pairs;
   if (mode == "all") {
-    // Stages joined by a joint are included: they can fold into each other.
-    for (const ShapeId& first : ids) {
-      for (const ShapeId& second : ids) {
-        if (!(first < second) || first.body == second.body) {
-          continue;
-        }
-        pairs[{first, second}] = margin;
-      }
-    }
+    pairs = everyPair(model, margin);
   }
-
   if (node.has("ignore")) {
-    const json list = array(node.raw("ignore"), node.at("ignore"));
-    for (size_t i = 0; i < list.size(); ++i) {
-      const std::string item_path = node.at("ignore") + "[" + std::to_string(i) + "]";
-      if (!list[i].is_array() || list[i].size() != 2) {
-        fail(item_path, "expected a pair of names");
-      }
-
-      // Erase every combination of the shapes matched by the two names.
-      for (const ShapeId& first : select(list[i][0], item_path)) {
-        for (const ShapeId& second : select(list[i][1], item_path)) {
-          pairs.erase(ordered(first, second));
-        }
-      }
-    }
+    removeIgnored(model, node.raw("ignore"), node.fieldPath("ignore"), pairs);
   }
-
-  // Add the listed pairs, or replace their margin.
   if (node.has("pairs")) {
-    const json list = array(node.raw("pairs"), node.at("pairs"));
-    for (size_t i = 0; i < list.size(); ++i) {
-      const Node rule(list[i], node.at("pairs") + "[" + std::to_string(i) + "]",
-                      {"a", "b", "margin"});
-      for (const ShapeId& first : select(rule.raw("a"), rule.at("a"))) {
-        for (const ShapeId& second : select(rule.raw("b"), rule.at("b"))) {
-          if (first.body == second.body) {
-            fail(rule.path(), "both sides are on the same rigid body");
-          }
-          pairs[ordered(first, second)] = rule.num("margin", margin);
-        }
-      }
-    }
+    addListed(model, node.raw("pairs"), node.fieldPath("pairs"), margin, pairs);
   }
 
   for (const auto& [key, pair_margin] : pairs) {
     const auto& [first, second] = key;
     model.pairs.push_back({first.body, first.shape, second.body, second.shape, pair_margin});
   }
-}
-
-int integer(const Node& node, const char* key, int fallback, int min) {
-  const double value = node.num(key, fallback);
-  if (value != std::floor(value) || value < min || value > 1e6) {
-    fail(node.at(key), "expected an integer >= " + std::to_string(min));
-  }
-  return static_cast<int>(value);
 }
 
 PlannerOptions parseOptions(const json& value) {
@@ -464,11 +518,11 @@ PlannerOptions parseOptions(const json& value) {
 
 }  // namespace
 
-Config parseConfig(const std::string& text) {
+Config parseConfig(const std::string& json_text) {
   json root;
   try {
-    root = json::parse(text, nullptr, true, /*ignore_comments=*/true);
-  } catch (const json::parse_error& error) {
+    root = json::parse(json_text, nullptr, true, /*ignore_comments=*/true);
+  } catch (const json::exception& error) {  // a syntax error, or a number that overflows
     throw std::invalid_argument(std::string("config is not valid JSON: ") + error.what());
   }
   const Node node(root, "config",

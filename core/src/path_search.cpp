@@ -10,15 +10,17 @@ namespace swoop {
 std::vector<VecX> findPath(const RobotModel& model, const std::vector<Limits>& limits,
                            const std::vector<double>& floors, const VecX& start, const VecX& goal,
                            std::mt19937& rng, Clock::time_point deadline) {
-  // metric(): travel time of the slowest joint at full speed. Steps cover 15% of the longest range.
   const int joint_count = model.numDofs();
   VecX speed(joint_count);
-  double extent = 0;
+  double longest_sweep = 0;  // time for the slowest joint to cross its range at full speed
   for (int joint = 0; joint < joint_count; ++joint) {
     speed[joint] = limits[joint].velocity;
-    extent = std::max(extent, (limits[joint].upper - limits[joint].lower) / speed[joint]);
+    const double sweep = (limits[joint].upper - limits[joint].lower) / speed[joint];
+    longest_sweep = std::max(longest_sweep, sweep);
   }
-  const double max_step = 0.15 * extent;
+  const double max_step = 0.15 * longest_sweep;
+
+  // Distances between poses are the time the slowest joint needs at full speed.
   auto metric = [&](const VecX& first, const VecX& second) {
     return ((first - second).array() / speed.array()).abs().maxCoeff();
   };

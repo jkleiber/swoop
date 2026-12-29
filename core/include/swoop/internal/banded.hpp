@@ -10,18 +10,23 @@ namespace swoop {
 class ArrowSystem {
  public:
   ArrowSystem(int size, int bandwidth)
-      : size_(size),
+      : border(size),
+        rhs(size),
+        size_(size),
         bandwidth_(bandwidth),
         row_width_(bandwidth + 1),
-        band(size * (bandwidth + 1)),
-        border(size),
-        rhs(size),
+        band_(size * (bandwidth + 1)),
         factor_(size * (bandwidth + 1)),
         border_solution_(size),
         rhs_solution_(size) {}
 
+  // The border and right-hand side, set by the caller. at() gives access to the band.
+  std::vector<double> border, rhs;
+  double corner = 0;      // where the border row and column meet
+  double rhs_corner = 0;  // right-hand side of the border row
+
   void clear() {
-    std::fill(band.begin(), band.end(), 0.0);
+    std::fill(band_.begin(), band_.end(), 0.0);
     std::fill(border.begin(), border.end(), 0.0);
     std::fill(rhs.begin(), rhs.end(), 0.0);
     corner = 0;
@@ -29,17 +34,17 @@ class ArrowSystem {
   }
 
   // Lower triangle, row - bandwidth <= column <= row.
-  double& at(int row, int column) { return band[row * row_width_ + (column - row + bandwidth_)]; }
+  double& at(int row, int column) { return band_[row * row_width_ + (column - row + bandwidth_)]; }
 
-  // Solves matrix * solution = rhs, after adding damping * (diagonal + floor) to the
-  // diagonal. Returns false if the result is not positive definite.
-  bool solve(double damping, const std::vector<double>& floor, double corner_floor,
+  // Solves matrix * solution = rhs, after adding damping * (diagonal + diagonal_floor) to the
+  // diagonal. If that is not positive definite, returns false and leaves the solution alone.
+  bool solve(double damping, const std::vector<double>& diagonal_floor, double corner_floor,
              std::vector<double>& solution, double& corner_solution) {
     // Cholesky factorization of the damped band, row by row.
-    factor_ = band;
+    factor_ = band_;
     for (int i = 0; i < size_; ++i) {
       double* row = &factor_[i * row_width_] + bandwidth_ - i;  // row[j] is entry (i, j)
-      row[i] += damping * (row[i] + floor[i]);
+      row[i] += damping * (row[i] + diagonal_floor[i]);
 
       // Entries left of the band are zero.
       const int first = std::max(0, i - bandwidth_);
@@ -89,14 +94,7 @@ class ArrowSystem {
   }
 
  private:
-  int size_, bandwidth_, row_width_;
-
- public:
-  std::vector<double> band, border, rhs;
-  double corner = 0;
-  double rhs_corner = 0;
-
- private:
+  // Replaces the values by the solution of factor * factor^T * solution = values.
   void substitute(std::vector<double>& values) const {
     // Forward substitution with the lower triangular factor.
     for (int i = 0; i < size_; ++i) {
@@ -116,6 +114,11 @@ class ArrowSystem {
       }
     }
   }
+
+  int size_, bandwidth_, row_width_;
+  std::vector<double> band_;  // lower triangle, one row after another
+
+  // Kept between calls to solve(), so that it does not allocate.
   std::vector<double> factor_, border_solution_, rhs_solution_;
 };
 

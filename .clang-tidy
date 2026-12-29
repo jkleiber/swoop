@@ -1,0 +1,52 @@
+# The naming and structure rules in docs/coding-standards.md, for C++.
+Checks: >
+  -*,
+  bugprone-assignment-in-if-condition,
+  custom-*,
+  readability-avoid-nested-conditional-operator,
+  readability-braces-around-statements,
+  readability-identifier-length,
+  readability-identifier-naming
+WarningsAsErrors: '*'
+HeaderFilterRegex: '/(core|bindings)/'
+
+CheckOptions:
+  # Names have at least 3 characters. Only loop counters may be i, j or k, and only an unused
+  # structured binding may be _.
+  readability-identifier-length.MinimumVariableNameLength: 3
+  readability-identifier-length.MinimumParameterNameLength: 3
+  readability-identifier-length.MinimumExceptionNameLength: 3
+  readability-identifier-length.MinimumLoopCounterNameLength: 3
+  readability-identifier-length.IgnoredVariableNames: '^_$'
+  readability-identifier-length.IgnoredParameterNames: '^$'
+  readability-identifier-length.IgnoredExceptionVariableNames: '^$'
+  readability-identifier-length.IgnoredLoopCounterNames: '^[ijk]$'
+
+  readability-identifier-naming.NamespaceCase: lower_case
+  readability-identifier-naming.ClassCase: CamelCase
+  readability-identifier-naming.StructCase: CamelCase
+  readability-identifier-naming.EnumCase: CamelCase
+  readability-identifier-naming.EnumConstantCase: CamelCase
+  readability-identifier-naming.TemplateParameterCase: CamelCase
+  readability-identifier-naming.FunctionCase: camelBack
+  readability-identifier-naming.FunctionIgnoredRegexp: '^Java_.*'  # names fixed by JNI
+  readability-identifier-naming.MethodCase: camelBack
+  readability-identifier-naming.VariableCase: lower_case
+  readability-identifier-naming.ParameterCase: lower_case
+  readability-identifier-naming.PublicMemberCase: lower_case
+  readability-identifier-naming.PrivateMemberCase: lower_case
+  readability-identifier-naming.PrivateMemberSuffix: _
+  readability-identifier-naming.GlobalConstantCase: CamelCase
+  readability-identifier-naming.GlobalConstantPrefix: k
+  readability-identifier-naming.ConstexprVariableCase: CamelCase
+  readability-identifier-naming.ConstexprVariablePrefix: k
+
+# identifier-length does not look at class and struct members.
+CustomChecks:
+  - Name: member-name-length
+    Query: |
+      match fieldDecl(matchesName("::[A-Za-z0-9]{1,2}_?$")).bind("member")
+    Diagnostic:
+      - BindName: member
+        Message: member name is too short, expected at least 3 characters
+        Level: Warning

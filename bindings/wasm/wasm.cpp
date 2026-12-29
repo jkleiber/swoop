@@ -17,44 +17,46 @@ val toArray(const double* data, size_t size) {
   // slice() copies out of WASM memory, which may move when it grows.
   return val(emscripten::typed_memory_view(size, data)).call<val>("slice");
 }
-val toArray(const VecX& v) { return toArray(v.data(), static_cast<size_t>(v.size())); }
-
-VecX toVector(const val& v) {
-  if (v.isUndefined() || v.isNull()) {
-    return {};
-  }
-  const auto x = emscripten::convertJSArrayToNumberVector<double>(v);
-  return Eigen::Map<const VecX>(x.data(), static_cast<long>(x.size()));
+val toArray(const VecX& vector) {
+  return toArray(vector.data(), static_cast<size_t>(vector.size()));
 }
 
-void writeMatrix(const Pose& p, double* m) {  // column-major 4x4, as three.js expects
-  Eigen::Map<Eigen::Matrix4d> M(m);
-  M.setIdentity();
-  M.topLeftCorner<3, 3>() = p.R;
-  M.topRightCorner<3, 1>() = p.p;
+VecX toVector(const val& array) {
+  if (array.isUndefined() || array.isNull()) {
+    return {};
+  }
+  const auto numbers = emscripten::convertJSArrayToNumberVector<double>(array);
+  return Eigen::Map<const VecX>(numbers.data(), static_cast<long>(numbers.size()));
+}
+
+void writeMatrix(const Pose& pose, double* out) {  // column-major 4x4, as three.js expects
+  Eigen::Map<Eigen::Matrix4d> matrix(out);
+  matrix.setIdentity();
+  matrix.topLeftCorner<3, 3>() = pose.rotation;
+  matrix.topRightCorner<3, 1>() = pose.translation;
 }
 
 class WasmPlanner {
  public:
-  explicit WasmPlanner(Config c)
-      : planner_(std::move(c.model), c.options) {}
+  explicit WasmPlanner(Config config)
+      : planner_(std::move(config.model), config.options) {}
 
   val joints() const {
     val out = val::array();
-    for (const Dof& d : model().dofs) {
-      val j = val::object();
-      j.set("name", d.name);
-      j.set("lower", d.limits.lower);
-      j.set("upper", d.limits.upper);
-      j.set("maxVelocity", d.limits.velocity);
-      out.call<void>("push", j);
+    for (const Dof& dof : model().dofs) {
+      val joint = val::object();
+      joint.set("name", dof.name);
+      joint.set("lower", dof.limits.lower);
+      joint.set("upper", dof.limits.upper);
+      joint.set("maxVelocity", dof.limits.velocity);
+      out.call<void>("push", joint);
     }
 
     // Copy the joint type from the stage that has the joint's name.
-    for (const Stage& s : model().stages) {
-      if (model().dofs[s.dof].name == s.name) {
-        const std::string type = s.type == JointType::Linear ? "linear" : "rotational";
-        out[s.dof].set("type", type);
+    for (const Stage& stage : model().stages) {
+      if (model().dofs[stage.dof].name == stage.name) {
+        const std::string type = stage.type == JointType::Linear ? "linear" : "rotational";
+        out[stage.dof].set("type", type);
       }
     }
     return out;
@@ -62,8 +64,8 @@ class WasmPlanner {
 
   val bodies() const {
     val out = val::array();
-    for (size_t b = 0; b <= model().stages.size(); ++b) {
-      out.call<void>("push", model().bodyName(static_cast<int>(b)));
+    for (size_t body = 0; body <= model().stages.size(); ++body) {
+      out.call<void>("push", model().bodyName(static_cast<int>(body)));
     }
     return out;
   }
@@ -71,36 +73,36 @@ class WasmPlanner {
   /// Collision primitives: rounded boxes with a pose in their body's frame.
   val shapes() const {
     val out = val::array();
-    for (int b = 0; b <= static_cast<int>(model().stages.size()); ++b) {
-      for (const Shape& s : model().shapesOf(b)) {
-        double m[16];
-        writeMatrix(s.pose, m);
-        val o = val::object();
-        o.set("body", b);
-        o.set("name", s.name);
-        o.set("obstacle", s.obstacle);
-        o.set("half", toArray(s.half.data(), 3));
-        o.set("radius", s.radius);
-        o.set("matrix", toArray(m, 16));
-        out.call<void>("push", o);
+    for (int body = 0; body <= static_cast<int>(model().stages.size()); ++body) {
+      for (const Shape& shape : model().shapesOf(body)) {
+        double matrix[16];
+        writeMatrix(shape.pose, matrix);
+        val object = val::object();
+        object.set("body", body);
+        object.set("name", shape.name);
+        object.set("obstacle", shape.obstacle);
+        object.set("half", toArray(shape.half.data(), 3));
+        object.set("radius", shape.radius);
+        object.set("matrix", toArray(matrix, 16));
+        out.call<void>("push", object);
       }
     }
     return out;
   }
 
   /// One column-major 4x4 per body, concatenated.
-  val poses(val q) const {
-    const VecX x = toVector(q);
-    if (x.size() != model().numDofs()) {
+  val poses(val position) const {
+    const VecX pose = toVector(position);
+    if (pose.size() != model().numDofs()) {
       return val::null();
     }
 
-    const Kinematics k = model().forward(x);
-    std::vector<double> m(16 * k.bodies.size());
-    for (size_t i = 0; i < k.bodies.size(); ++i) {
-      writeMatrix(k.bodies[i], &m[16 * i]);
+    const Kinematics kin = model().forward(pose);
+    std::vector<double> matrices(16 * kin.bodies.size());
+    for (size_t i = 0; i < kin.bodies.size(); ++i) {
+      writeMatrix(kin.bodies[i], &matrices[16 * i]);
     }
-    return toArray(m.data(), m.size());
+    return toArray(matrices.data(), matrices.size());
   }
 
   /// Every pair of shapes that is checked, as "body/shape and body/shape".
@@ -113,22 +115,22 @@ class WasmPlanner {
   }
 
   /// Pairs closer than their margin.
-  val contacts(val q) const {
+  val contacts(val position) const {
     val out = val::array();
-    const VecX x = toVector(q);
-    if (x.size() != model().numDofs()) {
+    const VecX pose = toVector(position);
+    if (pose.size() != model().numDofs()) {
       return out;
     }
-    for (const auto& c : model().contacts(x)) {
-      const CollisionPair& p = model().pairs[c.pair];
-      val o = val::object();
-      o.set("name", model().pairName(c.pair));
-      o.set("distance", c.distance);
-      o.set("bodyA", p.body_a);
-      o.set("shapeA", model().shapesOf(p.body_a)[p.shape_a].name);
-      o.set("bodyB", p.body_b);
-      o.set("shapeB", model().shapesOf(p.body_b)[p.shape_b].name);
-      out.call<void>("push", o);
+    for (const auto& contact : model().contacts(pose)) {
+      const CollisionPair& pair = model().pairs[contact.pair];
+      val object = val::object();
+      object.set("name", model().pairName(contact.pair));
+      object.set("distance", contact.distance);
+      object.set("bodyA", pair.body_a);
+      object.set("shapeA", model().shapesOf(pair.body_a)[pair.shape_a].name);
+      object.set("bodyB", pair.body_b);
+      object.set("shapeB", model().shapesOf(pair.body_b)[pair.shape_b].name);
+      out.call<void>("push", object);
     }
     return out;
   }
@@ -148,51 +150,52 @@ class WasmPlanner {
       req.acceleration_scale = request["accelerationScale"].as<double>();
     }
 
-    const PlanResult r = planner_.plan(req);
+    const PlanResult result = planner_.plan(req);
 
     // Return the status and message, even on failure.
     val out = val::object();
-    out.set("ok", r.ok());
-    out.set("status", std::string(toString(r.status)));
-    out.set("message", r.message);
-    out.set("solveTime", r.solve_time);
-    if (!r.ok()) {
+    out.set("ok", result.ok());
+    out.set("status", std::string(toString(result.status)));
+    out.set("message", result.message);
+    out.set("solveTime", result.solve_time);
+    if (!result.ok()) {
       return out;
     }
 
-    const Trajectory& t = r.trajectory;
-    const int count = static_cast<int>(std::ceil(t.duration() / period)) + 1;
-    MatX q(model().numDofs(), count);
-    MatX qd = q;
-    MatX qdd = q;
+    const Trajectory& trajectory = result.trajectory;
+    const int count = static_cast<int>(std::ceil(trajectory.duration() / period)) + 1;
+    MatX positions(model().numDofs(), count);
+    MatX velocities = positions;
+    MatX accelerations = positions;
     for (int i = 0; i < count; ++i) {
-      const State s = t.sample(i * period);
-      q.col(i) = s.position;
-      qd.col(i) = s.velocity;
-      qdd.col(i) = s.acceleration;
+      const State state = trajectory.sample(i * period);
+      positions.col(i) = state.position;
+      velocities.col(i) = state.velocity;
+      accelerations.col(i) = state.acceleration;
     }
 
-    out.set("duration", t.duration());
+    out.set("duration", trajectory.duration());
     out.set("period", period);
-    out.set("positions", toArray(q.data(), static_cast<size_t>(q.size())));
-    out.set("velocities", toArray(qd.data(), static_cast<size_t>(qd.size())));
-    out.set("accelerations", toArray(qdd.data(), static_cast<size_t>(qdd.size())));
+    out.set("positions", toArray(positions.data(), static_cast<size_t>(positions.size())));
+    out.set("velocities", toArray(velocities.data(), static_cast<size_t>(velocities.size())));
+    out.set("accelerations",
+            toArray(accelerations.data(), static_cast<size_t>(accelerations.size())));
 
-    const Validation& v = r.validation;
-    out.set("minDistance", v.min_distance);
+    const Validation& validation = result.validation;
+    out.set("minDistance", validation.min_distance);
     std::string closest;
-    if (v.closest_pair >= 0) {
-      closest = model().pairName(v.closest_pair);
+    if (validation.closest_pair >= 0) {
+      closest = model().pairName(validation.closest_pair);
     }
     out.set("closestPair", closest);
 
     // Peak of each quantity divided by its limit.
     val peaks = val::object();
-    peaks.set("velocity", toArray(v.velocity));
-    peaks.set("acceleration", toArray(v.acceleration));
-    peaks.set("voltage", toArray(v.voltage));
-    peaks.set("statorCurrent", toArray(v.stator_current));
-    peaks.set("supplyCurrent", toArray(v.supply_current));
+    peaks.set("velocity", toArray(validation.velocity));
+    peaks.set("acceleration", toArray(validation.acceleration));
+    peaks.set("voltage", toArray(validation.voltage));
+    peaks.set("statorCurrent", toArray(validation.stator_current));
+    peaks.set("supplyCurrent", toArray(validation.supply_current));
     out.set("peaks", peaks);
     return out;
   }
@@ -209,8 +212,8 @@ val load(const std::string& json) {
     auto planner = std::make_shared<WasmPlanner>(parseConfig(json));
     out.set("config", nlohmann::json::parse(json, nullptr, true, true).dump());
     out.set("planner", planner);
-  } catch (const std::exception& e) {
-    out.set("error", std::string(e.what()));
+  } catch (const std::exception& error) {
+    out.set("error", std::string(error.what()));
   }
   return out;
 }

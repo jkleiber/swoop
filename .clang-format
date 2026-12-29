@@ -1,6 +1,6 @@
-# Matches the layout the code already has; line breaks are left to the author.
+# Google style, with lines of up to 100 characters.
 BasedOnStyle: Google
-ColumnLimit: 0
+ColumnLimit: 100
 DerivePointerAlignment: false
 SortIncludes: Never
 # Every if, else and loop has braces, with its body on its own line.

@@ -14,14 +14,14 @@ struct State {
 class Trajectory {
  public:
   Trajectory() = default;
-  Trajectory(MatX control_points, double dt)
+  Trajectory(MatX control_points, double segment_time)
       : points_(std::move(control_points)),
-        dt_(dt) {}
+        segment_time_(segment_time) {}
 
   bool empty() const { return points_.cols() < 4; }
   int segments() const { return empty() ? 0 : static_cast<int>(points_.cols()) - 3; }
-  double dt() const { return dt_; }
-  double duration() const { return segments() * dt_; }
+  double segmentTime() const { return segment_time_; }
+  double duration() const { return segments() * segment_time_; }
   const MatX& controlPoints() const { return points_; }  // dofs x (segments + 3)
 
   /// Time is clamped to [0, duration].
@@ -29,7 +29,7 @@ class Trajectory {
 
  private:
   MatX points_;
-  double dt_ = 0;
+  double segment_time_ = 0;
 };
 
 struct PlannerOptions {
@@ -63,7 +63,7 @@ enum class PlanStatus {
   NoSolution = 4,
   Timeout = 5,
 };
-const char* toString(PlanStatus s);
+const char* toString(PlanStatus status);
 
 /// Independent check of a trajectory against the full (unscaled) model limits.
 /// Collision checking is continuous: it cannot step over thin obstacles.

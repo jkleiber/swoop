@@ -13,28 +13,32 @@ constexpr double kClearanceTolerance = 1e-4;  // m
 
 // Fixed boundary state. Three control points at each end are determined by it.
 struct Boundary {
-  VecX q0, v0, a0, q1, v1;
+  VecX start_position, start_velocity, start_acceleration, goal_position, goal_velocity;
 
-  // Sets the first and last three control points for segment duration h.
-  void apply(MatX& c, double h) const {
-    const int S = static_cast<int>(c.cols()) - 3;
-    c.col(0) = q0 - h * v0 + h * h / 3 * a0;
-    c.col(1) = q0 - h * h / 6 * a0;
-    c.col(2) = q0 + h * v0 + h * h / 3 * a0;
-    c.col(S) = q1 - h * v1;
-    c.col(S + 1) = q1;
-    c.col(S + 2) = q1 + h * v1;
+  // Sets the first and last three control points for this segment time.
+  void apply(MatX& points, double segment_time) const {
+    const int segments = static_cast<int>(points.cols()) - 3;
+    points.col(0) = start_position - segment_time * start_velocity +
+                    segment_time * segment_time / 3 * start_acceleration;
+    points.col(1) = start_position - segment_time * segment_time / 6 * start_acceleration;
+    points.col(2) = start_position + segment_time * start_velocity +
+                    segment_time * segment_time / 3 * start_acceleration;
+    points.col(segments) = goal_position - segment_time * goal_velocity;
+    points.col(segments + 1) = goal_position;
+    points.col(segments + 2) = goal_position + segment_time * goal_velocity;
   }
 
-  // d(control point)/d(log h) for the fixed points.
-  void derivative(MatX& dc, double h) const {
-    const int S = static_cast<int>(dc.cols()) - 3;
-    dc.setZero();
-    dc.col(0) = -h * v0 + 2 * h * h / 3 * a0;
-    dc.col(1) = -h * h / 3 * a0;
-    dc.col(2) = h * v0 + 2 * h * h / 3 * a0;
-    dc.col(S) = -h * v1;
-    dc.col(S + 2) = h * v1;
+  // d(control point)/d(log segment_time) for the fixed points.
+  void derivative(MatX& derivatives, double segment_time) const {
+    const int segments = static_cast<int>(derivatives.cols()) - 3;
+    derivatives.setZero();
+    derivatives.col(0) =
+        -segment_time * start_velocity + 2 * segment_time * segment_time / 3 * start_acceleration;
+    derivatives.col(1) = -segment_time * segment_time / 3 * start_acceleration;
+    derivatives.col(2) =
+        segment_time * start_velocity + 2 * segment_time * segment_time / 3 * start_acceleration;
+    derivatives.col(segments) = -segment_time * goal_velocity;
+    derivatives.col(segments + 2) = segment_time * goal_velocity;
   }
 };
 

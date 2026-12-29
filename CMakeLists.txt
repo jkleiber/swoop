@@ -41,7 +41,7 @@ target_include_directories(swoop PUBLIC core/include)
 target_include_directories(swoop SYSTEM PUBLIC ${eigen_SOURCE_DIR})
 target_include_directories(swoop SYSTEM PRIVATE ${json_SOURCE_DIR}/include)
 if(NOT MSVC)
-  target_compile_options(swoop PRIVATE -Wall -Wextra)
+  target_compile_options(swoop PRIVATE -Wall -Wextra -Wshadow)
 endif()
 
 if(EMSCRIPTEN)
@@ -63,13 +63,8 @@ if(SWOOP_BUILD_TESTS AND NOT EMSCRIPTEN)
   include(GoogleTest)
   gtest_discover_tests(swoop_tests)
 
-  # Fails on code that `clang-format -i` would change, such as an if without braces.
-  find_program(CLANG_FORMAT NAMES clang-format clang-format-18)
-  if(CLANG_FORMAT)
-    file(GLOB_RECURSE _sources CONFIGURE_DEPENDS core/*.cpp core/*.hpp bindings/*.cpp)
-    add_test(NAME Format COMMAND ${CLANG_FORMAT} --dry-run -Werror ${_sources}
-             WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
-  endif()
+  include(cmake/lint.cmake)
+
   add_executable(swoop_bench core/bench/bench.cpp)
   target_link_libraries(swoop_bench PRIVATE swoop)
 endif()

@@ -23,13 +23,13 @@ Do not nest `? :` or assign inside an expression. Name the parts of a long condi
 
 ```cpp
 // No
-(a > b ? a : b) = stages[std::max(a, b)].parent;
+(first > second ? first : second) = stages[std::max(first, second)].parent;
 
 // Yes
-if (a > b) {
-  a = stages[a].parent;
+if (first > second) {
+  first = stages[first].parent;
 } else {
-  b = stages[b].parent;
+  second = stages[second].parent;
 }
 ```
 
@@ -47,6 +47,30 @@ step that is not obvious. Be concise and say exactly what happens.
 | Only labels the code | `// Joint limits and motors.` above a loop over the joints | No comment |
 | Vague | `// Give up if it stays stuck.` | `// Stop after 4 iterations in a row without a 20% reduction in violation.` |
 
+## Names
+
+These rules are for C++.
+
+Say what a thing is, not what symbol a textbook uses for it. Every variable, parameter and member has at least three
+characters. The exceptions are loop counters called `i`, `j` or `k`, and `_` for a value that is not used.
+
+```cpp
+// No
+const double t = (di + dv * m.resistance) / torque_per_amp;
+
+// Yes
+const double effort_weight =
+    (current_weight + voltage_weight * motor.resistance) / torque_per_amp;
+```
+
+| Kind | Style | Example |
+| --- | --- | --- |
+| Type, enum value, template parameter | `CamelCase` | `RobotModel` |
+| Function | `camelBack` | `findPath` |
+| Variable, parameter, public member | `lower_case` | `segment_time` |
+| Private member | `lower_case_` | `joint_count_` |
+| Constant | `kCamelCase` | `kLimitTolerance` |
+
 ## Units
 
 Give the unit of every number in the documentation, or say that it has none. Code uses SI units and radians; note
@@ -62,8 +86,12 @@ function promises, and helpers used by one file stay in that file's unnamed name
 
 | | Checks | Run by | Fix with |
 | --- | --- | --- | --- |
-| C++ | Braces, layout | `ctest`, if clang-format is installed | `clang-format -i <files>` |
+| C++ | Braces, one step per statement, names, layout with lines of up to 100 characters | `ctest` | `.tools/clang/bin/clang-format -i <files>` for layout; names by hand |
 | TypeScript, JavaScript | Braces, one step per statement, layout | `npm test` or `npm run lint` | `npm run lint:fix` |
 | Java | Braces, one step per statement except nested `? :` | `./gradlew build` | By hand |
 
-Naming long expressions, blank lines, comments, units and file size are left to review.
+The C++ checks use clang-format and clang-tidy, set up in `.clang-format` and `.clang-tidy`. Install them once with
+`./scripts/setup-clang-tools.sh`, then run CMake again. Without them, CMake warns that the checks are off. Checking
+`bindings/` also needs a JDK (`JAVA_HOME`) and Emscripten.
+
+Naming the parts of long expressions, blank lines, comments, units and file size are left to review.

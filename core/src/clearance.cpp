@@ -10,9 +10,9 @@ namespace {
 // the floor itself, so passing the check always rules out contact.
 double resolution(double floor) { return std::clamp(floor / 4, kClearanceTolerance, 2e-3); }
 
-// Continuous collision check by conservative advancement: `position(t, q)` moves
-// with |qdot| <= rate elementwise, so a pair with slack s cannot drop to its
-// floor for at least s / (rate . pairRate) seconds.
+// Continuous collision check by conservative advancement: `position(time, pose)`
+// moves each joint no faster than `rate`, so a pair cannot drop to its floor for
+// at least slack / (rate . pairRate) seconds.
 template <class PositionFn>
 ClearanceResult checkClearance(const RobotModel& model, const std::vector<double>& floors,
                                const VecX& rate, double duration, PositionFn&& position,
@@ -23,31 +23,31 @@ ClearanceResult checkClearance(const RobotModel& model, const std::vector<double
   }
 
   // speed: upper bound on each pair's closing speed. next: time of its next check.
-  const int n = static_cast<int>(model.pairs.size());
-  out.pair_slack.assign(n, kInf);
-  std::vector<double> speed(n), next(n, 0.0);
-  for (int i = 0; i < n; ++i) {
+  const int pair_count = static_cast<int>(model.pairs.size());
+  out.pair_slack.assign(pair_count, kInf);
+  std::vector<double> speed(pair_count), next(pair_count, 0.0);
+  for (int i = 0; i < pair_count; ++i) {
     speed[i] = model.pairRate(i).dot(rate);
   }
 
   Kinematics kin;
-  VecX q(model.numDofs());
-  double t = 0;
+  VecX pose(model.numDofs());
+  double time = 0;
 
   while (true) {
-    position(t, q);
-    model.forward(q, kin);
-    double t_next = kInf;
-    for (int i = 0; i < n; ++i) {
-      if (next[i] <= t || t >= duration) {
-        const double d = model.pairDistance(i, kin, floors[i] + 0.05).value;
-        const double slack = d - floors[i];
+    position(time, pose);
+    model.forward(pose, kin);
+    double next_time = kInf;
+    for (int i = 0; i < pair_count; ++i) {
+      if (next[i] <= time || time >= duration) {
+        const double distance = model.pairDistance(i, kin, floors[i] + 0.05).value;
+        const double slack = distance - floors[i];
         out.pair_slack[i] = std::min(out.pair_slack[i], slack);
         if (slack < out.slack) {
           out.slack = slack;
           out.pair = i;
-          out.distance = d;
-          out.time = t;
+          out.distance = distance;
+          out.time = time;
         }
 
         if (slack < -kClearanceTolerance) {
@@ -60,19 +60,19 @@ ClearanceResult checkClearance(const RobotModel& model, const std::vector<double
         // Schedule the next check for when the pair could have closed its slack.
         if (speed[i] > 0) {
           const double safe_motion = std::max({slack, resolution(floors[i]), min_resolution});
-          next[i] = t + safe_motion / speed[i];
+          next[i] = time + safe_motion / speed[i];
         } else {
           next[i] = kInf;
         }
       }
-      t_next = std::min(t_next, next[i]);
+      next_time = std::min(next_time, next[i]);
     }
 
     // Jump to the earliest scheduled check, or to the end of the motion.
-    if (t >= duration) {
+    if (time >= duration) {
       break;
     }
-    t = std::min(t_next, duration);
+    time = std::min(next_time, duration);
   }
   return out;
 }
@@ -80,55 +80,61 @@ ClearanceResult checkClearance(const RobotModel& model, const std::vector<double
 }  // namespace
 
 ClearanceResult checkLine(const RobotModel& model, const std::vector<double>& floors,
-                          const VecX& a, const VecX& b) {
-  const VecX delta = b - a;
+                          const VecX& start, const VecX& end) {
+  const VecX delta = end - start;
   return checkClearance(
-      model, floors, delta.cwiseAbs(), 1.0, [&](double t, VecX& q) { q = a + t * delta; }, true,
+      model, floors, delta.cwiseAbs(), 1.0,
+      [&](double fraction, VecX& pose) { pose = start + fraction * delta; }, true,
       /*min_resolution=*/0.01);
 }
 
 ClearanceResult checkTrajectory(const RobotModel& model, const std::vector<double>& floors,
                                 const Trajectory& traj) {
   // The velocity spline lies in the hull of its control values.
-  const MatX& c = traj.controlPoints();
-  const MatX steps = c.rightCols(c.cols() - 1) - c.leftCols(c.cols() - 1);
+  const MatX& points = traj.controlPoints();
+  const MatX steps = points.rightCols(points.cols() - 1) - points.leftCols(points.cols() - 1);
   const VecX largest_step = steps.cwiseAbs().rowwise().maxCoeff();
-  const VecX rate = largest_step / std::max(traj.dt(), 1e-12);
+  const VecX rate = largest_step / std::max(traj.segmentTime(), 1e-12);
   return checkClearance(
       model, floors, rate, traj.duration(),
-      [&](double t, VecX& q) { q = traj.sample(t).position; }, false);
+      [&](double time, VecX& pose) { pose = traj.sample(time).position; }, false);
 }
 
 ClearanceResult checkBraking(const RobotModel& model, const std::vector<double>& floors,
-                             const std::vector<Limits>& limits, const Boundary& bc) {
+                             const std::vector<Limits>& limits, const Boundary& boundary) {
   double stop = 0;
-  for (int d = 0; d < model.numDofs(); ++d) {
-    stop = std::max(stop, std::abs(bc.v0[d]) / limits[d].acceleration);
+  for (int joint = 0; joint < model.numDofs(); ++joint) {
+    stop = std::max(stop, std::abs(boundary.start_velocity[joint]) / limits[joint].acceleration);
   }
   if (stop == 0) {
     return {};
   }
 
   return checkClearance(
-      model, floors, bc.v0.cwiseAbs(), stop,
-      [&](double t, VecX& q) {
-        q = bc.q0;
-        for (int d = 0; d < model.numDofs(); ++d) {
-          const double a = limits[d].acceleration;
-          const double s = std::min(t, std::abs(bc.v0[d]) / a);  // time spent braking so far
-          q[d] += bc.v0[d] * s - std::copysign(a * s * s / 2, bc.v0[d]);
+      model, floors, boundary.start_velocity.cwiseAbs(), stop,
+      [&](double time, VecX& pose) {
+        pose = boundary.start_position;
+        for (int joint = 0; joint < model.numDofs(); ++joint) {
+          const double acceleration = limits[joint].acceleration;
+          const double braking_time =
+              std::min(time, std::abs(boundary.start_velocity[joint]) /
+                                 acceleration);  // time spent braking so far
+          pose[joint] += boundary.start_velocity[joint] * braking_time -
+                         std::copysign(acceleration * braking_time * braking_time / 2,
+                                       boundary.start_velocity[joint]);
         }
       },
       true);
 }
 
-void recordClearance(const RobotModel& model, const ClearanceResult& c, Validation& v) {
-  v.collision_free = c.clear;
-  v.min_distance = c.distance;
-  v.closest_pair = c.pair;
-  if (!c.clear && v.message.empty()) {
-    v.message = "clearance between " + model.pairName(c.pair) + " is too small at t = " +
-                std::to_string(c.time) + " s";
+void recordClearance(const RobotModel& model, const ClearanceResult& clearance,
+                     Validation& validation) {
+  validation.collision_free = clearance.clear;
+  validation.min_distance = clearance.distance;
+  validation.closest_pair = clearance.pair;
+  if (!clearance.clear && validation.message.empty()) {
+    validation.message = "clearance between " + model.pairName(clearance.pair) +
+                         " is too small at t = " + std::to_string(clearance.time) + " s";
   }
 }
 

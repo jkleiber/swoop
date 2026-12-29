@@ -19,10 +19,12 @@ inline constexpr double kInf = std::numeric_limits<double>::infinity();
 
 /// Rigid transform.
 struct Pose {
-  Mat3 R = Mat3::Identity();
-  Vec3 p = Vec3::Zero();
-  Pose operator*(const Pose& o) const { return {R * o.R, R * o.p + p}; }
-  Vec3 operator*(const Vec3& v) const { return R * v + p; }
+  Mat3 rotation = Mat3::Identity();
+  Vec3 translation = Vec3::Zero();
+  Pose operator*(const Pose& other) const {
+    return {rotation * other.rotation, rotation * other.translation + translation};
+  }
+  Vec3 operator*(const Vec3& point) const { return rotation * point + translation; }
 };
 
 /// Rotation from fixed-axis roll/pitch/yaw (same convention as URDF).
@@ -38,15 +40,15 @@ struct Shape {
   bool obstacle = false;  // a world object rather than part of the robot's base
 
   static Shape sphere(std::string name, const Vec3& center, double radius);
-  static Shape capsule(std::string name, const Vec3& a, const Vec3& b, double radius);
+  static Shape capsule(std::string name, const Vec3& start, const Vec3& end, double radius);
   static Shape box(std::string name, const Vec3& size, const Pose& pose = {});
 };
 
 /// Motors driving one joint. Currents are per motor.
 struct Motor {
-  double kt = 0;          // N*m / A
-  double kv = 0;          // (rad/s) / V
-  double resistance = 0;  // ohm
+  double torque_constant = 0;    // N*m / A
+  double velocity_constant = 0;  // (rad/s) / V
+  double resistance = 0;         // ohm
   int count = 1;
   double gearing = 1;  // motor radians per joint unit (rad or m)
   double efficiency = 1;
@@ -77,7 +79,7 @@ struct Stage {
   Pose origin;      // joint frame in the parent link frame, at zero position
   Vec3 axis = Vec3::UnitZ();
 
-  // joint position = ratio * q[dof] + offset. Stages may share a dof (e.g. a
+  // stage position = ratio * joint position + offset. Stages may share a dof (e.g. a
   // cascade elevator, where one motor extends several stages).
   int dof = 0;
   double ratio = 1;
@@ -109,12 +111,12 @@ struct Distance {
   double value = kInf;  // signed; negative when penetrating
   Vec3 point_a = Vec3::Zero();
   Vec3 point_b = Vec3::Zero();
-  Vec3 normal = Vec3::UnitZ();  // unit vector from b towards a
+  Vec3 normal = Vec3::UnitZ();  // unit vector from shape B towards shape A
 };
 
 /// Signed distance between two posed shapes. If they are certainly further apart
 /// than `cutoff`, may return a lower bound (still > cutoff) without witnesses.
-Distance shapeDistance(const Shape& a, const Pose& pa, const Shape& b, const Pose& pb,
+Distance shapeDistance(const Shape& start, const Pose& pose_a, const Shape& end, const Pose& pose_b,
                        double cutoff = kInf);
 
 struct Kinematics {
@@ -145,20 +147,22 @@ class RobotModel {
   std::string shapeName(int body, int shape) const;
   std::string pairName(int pair) const;
 
-  void forward(const VecX& q, Kinematics& out) const;
-  Kinematics forward(const VecX& q) const;
+  void forward(const VecX& position, Kinematics& out) const;
+  Kinematics forward(const VecX& position) const;
 
   /// Actuator effort per dof (N*m or N) required for the given motion,
-  /// including gravity and reflected rotor inertia. `kin` must match `q`.
-  void inverseDynamics(const Kinematics& kin, const VecX& qd, const VecX& qdd, VecX& effort) const;
+  /// including gravity and reflected rotor inertia. `kin` must be the kinematics at the same
+  /// instant.
+  void inverseDynamics(const Kinematics& kin, const VecX& velocity, const VecX& acceleration,
+                       VecX& effort) const;
 
   Distance pairDistance(int pair, const Kinematics& kin, double cutoff = kInf) const;
 
-  /// Gradient of pairDistance with respect to q (added into `grad`).
-  void addDistanceGradient(int pair, const Kinematics& kin, const Distance& d, double scale,
+  /// Gradient of pairDistance with respect to position (added into `grad`).
+  void addDistanceGradient(int pair, const Kinematics& kin, const Distance& distance, double scale,
                            VecX& grad) const;
 
-  /// Upper bound on how fast a pair's distance can change per unit |qdot_i|.
+  /// Upper bound on how fast a pair's distance can change per unit speed of each joint.
   const VecX& pairRate(int pair) const { return pair_rates_[pair]; }
 
   struct Contact {
@@ -167,7 +171,7 @@ class RobotModel {
   };
 
   /// Pairs closer than their margin (or `threshold` if given), closest first.
-  std::vector<Contact> contacts(const VecX& q, std::optional<double> threshold = {}) const;
+  std::vector<Contact> contacts(const VecX& position, std::optional<double> threshold = {}) const;
 
  private:
   std::vector<VecX> pair_rates_;

@@ -14,8 +14,9 @@ const std::string kLimits = R"("limits":{"position":[-1,1],"velocity":1,"acceler
 std::string arm(const std::string& collision, const std::string& extra = "") {
   const std::string shape = R"("collision":[{"name":"s","type":"sphere","radius":0.1}])";
   auto stage = [&](const char* name) {
-    return std::string(R"({"name":")") + name + R"(","type":"rotational","axis":[0,1,0],"origin":{"xyz":[0,0,1]},)" +
-           kLimits + "," + shape + "}";
+    return std::string(R"({"name":")") + name +
+           R"(","type":"rotational","axis":[0,1,0],"origin":{"xyz":[0,0,1]},)" + kLimits + "," +
+           shape + "}";
   };
   return R"({"base":{"collision":[{"name":"s","type":"sphere","radius":0.1}]},)"
          R"("obstacles":[{"name":"wall","type":"box","size":[1,1,1]}],"stages":[)" +
@@ -23,10 +24,10 @@ std::string arm(const std::string& collision, const std::string& extra = "") {
          (collision.empty() ? "" : ",\"collision\":" + collision) + "}";
 }
 std::vector<std::string> pairNames(const std::string& json) {
-  const RobotModel m = parseConfig(json).model;
+  const RobotModel model = parseConfig(json).model;
   std::vector<std::string> out;
-  for (size_t i = 0; i < m.pairs.size(); ++i) {
-    out.push_back(m.pairName(i));
+  for (size_t i = 0; i < model.pairs.size(); ++i) {
+    out.push_back(model.pairName(i));
   }
   return out;
 }
@@ -34,8 +35,8 @@ void expectError(const std::string& json, const std::string& fragment) {
   try {
     parseConfig(json);
     FAIL() << "expected an error containing: " << fragment;
-  } catch (const std::invalid_argument& e) {
-    EXPECT_NE(std::string(e.what()).find(fragment), std::string::npos) << e.what();
+  } catch (const std::invalid_argument& error) {
+    EXPECT_NE(std::string(error.what()).find(fragment), std::string::npos) << error.what();
   }
 }
 
@@ -53,11 +54,12 @@ TEST(Config, IgnoreAndExplicitPairs) {
   const auto only = pairNames(arm(R"({"default":"none","pairs":[{"a":"c","b":"world/wall"}]})"));
   ASSERT_EQ(only.size(), 1u);
   EXPECT_EQ(only[0], "world/wall and c/s");
-  const auto m = parseConfig(arm(R"({"margin":0.05,"pairs":[{"a":"a","b":"b","margin":0.2}]})")).model;
-  ASSERT_EQ(m.pairs.size(), 9u);
+  const auto model =
+      parseConfig(arm(R"({"margin":0.05,"pairs":[{"a":"a","b":"b","margin":0.2}]})")).model;
+  ASSERT_EQ(model.pairs.size(), 9u);
   int custom = 0;
-  for (const auto& p : m.pairs) {
-    custom += p.margin == 0.2;
+  for (const auto& pair : model.pairs) {
+    custom += pair.margin == 0.2;
   }
   EXPECT_EQ(custom, 1);
 }
@@ -72,9 +74,12 @@ TEST(Config, MistakesAreReportedByField) {
 }
 
 TEST(Config, MotorPresetMatchesDatasheet) {
-  const Motor m = *loadConfigFile(std::string(ROBOTS_DIR) + "/elevator_arm.json").model.dofs[1].motor;
-  EXPECT_NEAR(m.max_voltage / m.resistance * m.kt, 7.09, 1e-9);  // stall torque
+  const Motor motor =
+      *loadConfigFile(std::string(ROBOTS_DIR) + "/elevator_arm.json").model.dofs[1].motor;
+  EXPECT_NEAR(motor.max_voltage / motor.resistance * motor.torque_constant, 7.09,
+              1e-9);  // stall torque
 
   // At free speed the motor draws its free current.
-  EXPECT_NEAR((12 - 6000 * 2 * std::numbers::pi / 60 / m.kv) / m.resistance, 2.0, 1e-9);
+  EXPECT_NEAR((12 - 6000 * 2 * std::numbers::pi / 60 / motor.velocity_constant) / motor.resistance,
+              2.0, 1e-9);
 }

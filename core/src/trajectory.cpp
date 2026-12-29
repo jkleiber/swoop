@@ -5,47 +5,54 @@
 namespace swoop {
 
 State Trajectory::sample(double time) const {
-  State s;
+  State state;
   if (empty()) {
-    return s;
+    return state;
   }
 
-  // Find the segment i that holds `time`, and how far through it we are (t, 0 to 1).
-  double u = 0;
-  if (dt_ > 0) {
-    u = std::clamp(time / dt_, 0.0, static_cast<double>(segments()));
+  // Find the segment that holds `time`, and the fraction of it that has passed.
+  double elapsed = 0;
+  if (segment_time_ > 0) {
+    elapsed = std::clamp(time / segment_time_, 0.0, static_cast<double>(segments()));
   }
-  const int i = std::min(static_cast<int>(u), segments() - 1);
-  const double t = u - i;
-  const double r = 1 - t;
+  const int segment = std::min(static_cast<int>(elapsed), segments() - 1);
+  const double fraction = elapsed - segment;
+  const double remaining = 1 - fraction;
 
   // Only four control points influence a segment.
-  const auto c0 = points_.col(i);
-  const auto c1 = points_.col(i + 1);
-  const auto c2 = points_.col(i + 2);
-  const auto c3 = points_.col(i + 3);
+  const auto point0 = points_.col(segment);
+  const auto point1 = points_.col(segment + 1);
+  const auto point2 = points_.col(segment + 2);
+  const auto point3 = points_.col(segment + 3);
 
   // Position: the cubic B-spline weights of those points.
-  const double p0 = r * r * r;
-  const double p1 = 3 * t * t * t - 6 * t * t + 4;
-  const double p2 = -3 * t * t * t + 3 * t * t + 3 * t + 1;
-  const double p3 = t * t * t;
-  s.position = (p0 * c0 + p1 * c1 + p2 * c2 + p3 * c3) / 6;
+  const double position_weight0 = remaining * remaining * remaining;
+  const double position_weight1 = 3 * fraction * fraction * fraction - 6 * fraction * fraction + 4;
+  const double position_weight2 =
+      -3 * fraction * fraction * fraction + 3 * fraction * fraction + 3 * fraction + 1;
+  const double position_weight3 = fraction * fraction * fraction;
+  state.position = (position_weight0 * point0 + position_weight1 * point1 +
+                    position_weight2 * point2 + position_weight3 * point3) /
+                   6;
 
   // Velocity: a quadratic spline over the first differences.
-  const double h = dt_ > 0 ? dt_ : 1;
-  const double v0 = r * r;
-  const double v1 = 1 + 2 * t - 2 * t * t;
-  const double v2 = t * t;
-  s.velocity = (v0 * (c1 - c0) + v1 * (c2 - c1) + v2 * (c3 - c2)) / (2 * h);
+  const double segment_time = segment_time_ > 0 ? segment_time_ : 1;
+  const double velocity_weight0 = remaining * remaining;
+  const double velocity_weight1 = 1 + 2 * fraction - 2 * fraction * fraction;
+  const double velocity_weight2 = fraction * fraction;
+  state.velocity = (velocity_weight0 * (point1 - point0) + velocity_weight1 * (point2 - point1) +
+                    velocity_weight2 * (point3 - point2)) /
+                   (2 * segment_time);
 
   // Acceleration: linear between the second differences.
-  s.acceleration = (r * (c2 - 2 * c1 + c0) + t * (c3 - 2 * c2 + c1)) / (h * h);
-  return s;
+  state.acceleration =
+      (remaining * (point2 - 2 * point1 + point0) + fraction * (point3 - 2 * point2 + point1)) /
+      (segment_time * segment_time);
+  return state;
 }
 
-const char* toString(PlanStatus s) {
-  switch (s) {
+const char* toString(PlanStatus status) {
+  switch (status) {
     case PlanStatus::Success:
       return "success";
     case PlanStatus::InvalidRequest:

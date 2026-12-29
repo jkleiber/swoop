@@ -13,8 +13,8 @@ Mat3 rpyToMatrix(const Vec3& rpy) {
 }
 
 namespace {
-void require(bool ok, const std::string& message) {
-  if (!ok) {
+void require(bool condition, const std::string& message) {
+  if (!condition) {
     throw std::invalid_argument(message);
   }
 }
@@ -25,261 +25,279 @@ void RobotModel::finalize() {
   require(!dofs.empty(), "robot has no actuated joints");
   require(gravity.allFinite(), "gravity must be finite");
 
-  for (const Dof& d : dofs) {
-    const Limits& l = d.limits;
-    require(std::isfinite(l.lower) && std::isfinite(l.upper) && l.lower < l.upper,
-            d.name + ": position limits must be finite with lower < upper");
-    require(std::isfinite(l.velocity) && l.velocity > 0, d.name + ": velocity limit must be > 0");
-    require(std::isfinite(l.acceleration) && l.acceleration > 0,
-            d.name + ": acceleration limit must be > 0");
-    require(l.jerk > 0, d.name + ": jerk limit must be > 0");
+  for (const Dof& dof : dofs) {
+    const Limits& limits = dof.limits;
+    require(
+        std::isfinite(limits.lower) && std::isfinite(limits.upper) && limits.lower < limits.upper,
+        dof.name + ": position limits must be finite with lower < upper");
+    require(std::isfinite(limits.velocity) && limits.velocity > 0,
+            dof.name + ": velocity limit must be > 0");
+    require(std::isfinite(limits.acceleration) && limits.acceleration > 0,
+            dof.name + ": acceleration limit must be > 0");
+    require(limits.jerk > 0, dof.name + ": jerk limit must be > 0");
 
-    if (d.motor) {
-      const Motor& m = *d.motor;
-      require(m.kt > 0 && m.kv > 0 && m.resistance > 0 && m.count > 0 && m.gearing > 0,
-              d.name + ": motor constants, count and gearing must be > 0");
-      require(m.efficiency > 0 && m.efficiency <= 1, d.name + ": efficiency must be in (0, 1]");
-      require(m.rotor_inertia >= 0, d.name + ": rotor inertia must be >= 0");
-      require(m.max_voltage > 0 && m.bus_voltage > 0 && m.max_stator_current > 0 &&
-                  m.max_supply_current > 0,
-              d.name + ": voltage and current limits must be > 0");
+    if (dof.motor) {
+      const Motor& motor = *dof.motor;
+      require(motor.torque_constant > 0 && motor.velocity_constant > 0 && motor.resistance > 0 &&
+                  motor.count > 0 && motor.gearing > 0,
+              dof.name + ": motor constants, count and gearing must be > 0");
+      require(motor.efficiency > 0 && motor.efficiency <= 1,
+              dof.name + ": efficiency must be in (0, 1]");
+      require(motor.rotor_inertia >= 0, dof.name + ": rotor inertia must be >= 0");
+      require(motor.max_voltage > 0 && motor.bus_voltage > 0 && motor.max_stator_current > 0 &&
+                  motor.max_supply_current > 0,
+              dof.name + ": voltage and current limits must be > 0");
     }
   }
 
   std::vector<char> driven(dofs.size(), 0);
   for (int i = 0; i < static_cast<int>(stages.size()); ++i) {
-    Stage& s = stages[i];
-    require(s.parent >= -1 && s.parent < i, s.name + ": parent must be an earlier stage");
-    require(s.dof >= 0 && s.dof < numDofs(), s.name + ": bad dof index");
-    require(s.axis.allFinite() && s.axis.norm() > 1e-9, s.name + ": axis must be non-zero");
-    require(s.mass >= 0, s.name + ": mass must be >= 0");
+    Stage& stage = stages[i];
+    require(stage.parent >= -1 && stage.parent < i,
+            stage.name + ": parent must be an earlier stage");
+    require(stage.dof >= 0 && stage.dof < numDofs(), stage.name + ": bad dof index");
+    require(stage.axis.allFinite() && stage.axis.norm() > 1e-9,
+            stage.name + ": axis must be non-zero");
+    require(stage.mass >= 0, stage.name + ": mass must be >= 0");
 
-    s.axis.normalize();
-    driven[s.dof] = 1;
+    stage.axis.normalize();
+    driven[stage.dof] = 1;
   }
-  require(std::all_of(driven.begin(), driven.end(), [](char c) { return c; }),
+  require(std::all_of(driven.begin(), driven.end(), [](char is_driven) { return is_driven; }),
           "every dof must move at least one stage");
 
-  for (int b = 0; b <= static_cast<int>(stages.size()); ++b) {
-    for (const Shape& s : shapesOf(b)) {
-      require(s.half.allFinite() && s.half.minCoeff() >= 0 && s.radius >= 0 &&
-                  s.half.maxCoeff() + s.radius > 0,
-              bodyName(b) + "/" + s.name + ": collision shape has no size");
+  for (int body = 0; body <= static_cast<int>(stages.size()); ++body) {
+    for (const Shape& shape : shapesOf(body)) {
+      require(shape.half.allFinite() && shape.half.minCoeff() >= 0 && shape.radius >= 0 &&
+                  shape.half.maxCoeff() + shape.radius > 0,
+              bodyName(body) + "/" + shape.name + ": collision shape has no size");
     }
   }
 
   // Largest joint displacement magnitude of a stage over its range.
-  auto travel = [&](const Stage& s) {
-    const Limits& l = dofs[s.dof].limits;
-    const double at_lower = std::abs(s.ratio * l.lower + s.offset);
-    const double at_upper = std::abs(s.ratio * l.upper + s.offset);
+  auto travel = [&](const Stage& stage) {
+    const Limits& limits = dofs[stage.dof].limits;
+    const double at_lower = std::abs(stage.ratio * limits.lower + stage.offset);
+    const double at_upper = std::abs(stage.ratio * limits.upper + stage.offset);
     return std::max(at_lower, at_upper);
   };
 
   // Bound the speed of each pair's relative motion per unit joint rate. For a
   // rotational joint that is the furthest any point of the shape can be from
   // the joint origin, with everything in between extended.
-  auto addRates = [&](int body, const Shape& shape, int stop, VecX& rates) {
-    double reach = shape.pose.p.norm() + shape.half.norm() + shape.radius;
+  auto add_rates = [&](int body, const Shape& shape, int stop, VecX& rates) {
+    double reach = shape.pose.translation.norm() + shape.half.norm() + shape.radius;
     for (int i = body - 1; i != stop; i = stages[i].parent) {
-      const Stage& s = stages[i];
-      if (s.type == JointType::Linear) {
-        rates[s.dof] += std::abs(s.ratio);
-        reach += travel(s);
+      const Stage& stage = stages[i];
+      if (stage.type == JointType::Linear) {
+        rates[stage.dof] += std::abs(stage.ratio);
+        reach += travel(stage);
       } else {
-        rates[s.dof] += std::abs(s.ratio) * reach;
+        rates[stage.dof] += std::abs(stage.ratio) * reach;
       }
-      reach += s.origin.p.norm();
+      reach += stage.origin.translation.norm();
     }
   };
 
   pair_rates_.clear();
-  for (const CollisionPair& p : pairs) {
-    require(std::isfinite(p.margin) && p.margin >= 0, "collision margin must be >= 0");
+  for (const CollisionPair& pair : pairs) {
+    require(std::isfinite(pair.margin) && pair.margin >= 0, "collision margin must be >= 0");
 
     // Deepest common ancestor: joints above it move both shapes together.
-    int a = p.body_a - 1;
-    int b = p.body_b - 1;
-    while (a != b) {
+    int ancestor_a = pair.body_a - 1;
+    int ancestor_b = pair.body_b - 1;
+    while (ancestor_a != ancestor_b) {
       // A parent always comes before its children, so step up from the later one.
-      if (a > b) {
-        a = stages[a].parent;
+      if (ancestor_a > ancestor_b) {
+        ancestor_a = stages[ancestor_a].parent;
       } else {
-        b = stages[b].parent;
+        ancestor_b = stages[ancestor_b].parent;
       }
     }
 
     // Add up the rates of the joints between the ancestor and each shape.
     VecX rates = VecX::Zero(numDofs());
-    addRates(p.body_a, shapesOf(p.body_a).at(p.shape_a), a, rates);
-    addRates(p.body_b, shapesOf(p.body_b).at(p.shape_b), a, rates);
+    add_rates(pair.body_a, shapesOf(pair.body_a).at(pair.shape_a), ancestor_a, rates);
+    add_rates(pair.body_b, shapesOf(pair.body_b).at(pair.shape_b), ancestor_a, rates);
     pair_rates_.push_back(rates);
   }
 }
 
-std::string RobotModel::pairName(int i) const {
-  const CollisionPair& p = pairs[i];
-  return shapeName(p.body_a, p.shape_a) + " and " + shapeName(p.body_b, p.shape_b);
+std::string RobotModel::pairName(int pair) const {
+  const CollisionPair& collision_pair = pairs[pair];
+  return shapeName(collision_pair.body_a, collision_pair.shape_a) + " and " +
+         shapeName(collision_pair.body_b, collision_pair.shape_b);
 }
 
 std::string RobotModel::shapeName(int body, int shape) const {
-  const Shape& s = shapesOf(body)[shape];
-  const std::string owner = s.obstacle ? "world" : bodyName(body);
-  return owner + "/" + s.name;
+  const Shape& named_shape = shapesOf(body)[shape];
+  const std::string owner = named_shape.obstacle ? "world" : bodyName(body);
+  return owner + "/" + named_shape.name;
 }
 
-void RobotModel::forward(const VecX& q, Kinematics& out) const {
+void RobotModel::forward(const VecX& position, Kinematics& out) const {
   out.bodies.resize(stages.size() + 1);
   out.axes.resize(stages.size());
   out.bodies[0] = Pose{};
 
   for (size_t i = 0; i < stages.size(); ++i) {
-    const Stage& s = stages[i];
+    const Stage& stage = stages[i];
 
-    Pose& T = out.bodies[i + 1];
-    T = out.bodies[s.parent + 1] * s.origin;
-    out.axes[i] = T.R * s.axis;
+    Pose& pose = out.bodies[i + 1];
+    pose = out.bodies[stage.parent + 1] * stage.origin;
+    out.axes[i] = pose.rotation * stage.axis;
 
-    const double x = s.ratio * q[s.dof] + s.offset;
-    if (s.type == JointType::Linear) {
-      T.p += x * out.axes[i];
+    const double displacement = stage.ratio * position[stage.dof] + stage.offset;
+    if (stage.type == JointType::Linear) {
+      pose.translation += displacement * out.axes[i];
     } else {
-      T.R = T.R * Eigen::AngleAxisd(x, s.axis).toRotationMatrix();
+      pose.rotation =
+          pose.rotation * Eigen::AngleAxisd(displacement, stage.axis).toRotationMatrix();
     }
   }
 }
 
-Kinematics RobotModel::forward(const VecX& q) const {
-  Kinematics k;
-  forward(q, k);
-  return k;
+Kinematics RobotModel::forward(const VecX& position) const {
+  Kinematics kin;
+  forward(position, kin);
+  return kin;
 }
 
-void RobotModel::inverseDynamics(const Kinematics& kin, const VecX& qd, const VecX& qdd,
-                                 VecX& effort) const {
+void RobotModel::inverseDynamics(const Kinematics& kin, const VecX& velocity,
+                                 const VecX& acceleration, VecX& effort) const {
   // Recursive Newton-Euler in world axes, moments taken about each link origin.
   struct Motion {
-    Vec3 w, dw, a, f, n;
+    Vec3 angular_velocity, angular_acceleration, acceleration, force, moment;
   };
 
   // Avoid heap allocation for up to 16 stages.
   constexpr size_t kStack = 16;
   Motion local[kStack + 1];
   std::vector<Motion> heap;
-  Motion* m = local;
+  Motion* motions = local;
   if (stages.size() > kStack) {
     heap.resize(stages.size() + 1);
-    m = heap.data();
+    motions = heap.data();
   }
 
   // Outward pass: velocity, acceleration and inertial load of each link.
   // Accelerating the base upwards accounts for gravity.
-  m[0] = {Vec3::Zero(), Vec3::Zero(), -gravity, Vec3::Zero(), Vec3::Zero()};
+  motions[0] = {Vec3::Zero(), Vec3::Zero(), -gravity, Vec3::Zero(), Vec3::Zero()};
   for (size_t i = 0; i < stages.size(); ++i) {
-    const Stage& s = stages[i];
-    const Motion& P = m[s.parent + 1];
-    Motion& M = m[i + 1];
+    const Stage& stage = stages[i];
+    const Motion& parent = motions[stage.parent + 1];
+    Motion& link = motions[i + 1];
 
-    // Joint axis z, offset from the parent r, speed v and acceleration acc.
-    const Pose& T = kin.bodies[i + 1];
-    const Vec3& z = kin.axes[i];
-    const Vec3 r = T.p - kin.bodies[s.parent + 1].p;
-    const double v = s.ratio * qd[s.dof];
-    const double acc = s.ratio * qdd[s.dof];
+    const Pose& pose = kin.bodies[i + 1];
+    const Vec3& axis = kin.axes[i];
+    const Vec3 offset = pose.translation - kin.bodies[stage.parent + 1].translation;
+    const double joint_velocity = stage.ratio * velocity[stage.dof];
+    const double joint_acceleration = stage.ratio * acceleration[stage.dof];
 
     // Motion inherited from the parent.
-    M.a = P.a + P.dw.cross(r) + P.w.cross(P.w.cross(r));
-    M.w = P.w;
-    M.dw = P.dw;
+    link.acceleration = parent.acceleration + parent.angular_acceleration.cross(offset) +
+                        parent.angular_velocity.cross(parent.angular_velocity.cross(offset));
+    link.angular_velocity = parent.angular_velocity;
+    link.angular_acceleration = parent.angular_acceleration;
 
     // Add this joint's own motion.
-    if (s.type == JointType::Linear) {
-      M.a += acc * z + 2 * v * P.w.cross(z);
+    if (stage.type == JointType::Linear) {
+      link.acceleration +=
+          joint_acceleration * axis + 2 * joint_velocity * parent.angular_velocity.cross(axis);
     } else {
-      M.w += v * z;
-      M.dw += acc * z + v * P.w.cross(z);
+      link.angular_velocity += joint_velocity * axis;
+      link.angular_acceleration +=
+          joint_acceleration * axis + joint_velocity * parent.angular_velocity.cross(axis);
     }
 
-    M.f.setZero();
-    M.n.setZero();
-    if (s.mass > 0) {
-      const Vec3 c = T.R * s.com;
-      M.f = s.mass * (M.a + M.dw.cross(c) + M.w.cross(M.w.cross(c)));
-      const Vec3 w_l = T.R.transpose() * M.w;
-      const Vec3 dw_l = T.R.transpose() * M.dw;
-      M.n = T.R * (s.inertia * dw_l + w_l.cross(s.inertia * w_l)) + c.cross(M.f);
+    link.force.setZero();
+    link.moment.setZero();
+    if (stage.mass > 0) {
+      const Vec3 com_offset = pose.rotation * stage.com;
+      link.force =
+          stage.mass * (link.acceleration + link.angular_acceleration.cross(com_offset) +
+                        link.angular_velocity.cross(link.angular_velocity.cross(com_offset)));
+      const Vec3 local_velocity = pose.rotation.transpose() * link.angular_velocity;
+      const Vec3 local_acceleration = pose.rotation.transpose() * link.angular_acceleration;
+      link.moment = pose.rotation * (stage.inertia * local_acceleration +
+                                     local_velocity.cross(stage.inertia * local_velocity)) +
+                    com_offset.cross(link.force);
     }
   }
 
   // Inward pass: add up the loads from the tip back to the base.
   effort.setZero(numDofs());
   for (size_t i = stages.size(); i-- > 0;) {
-    const Stage& s = stages[i];
-    const Motion& M = m[i + 1];
+    const Stage& stage = stages[i];
+    const Motion& link = motions[i + 1];
 
     // Joint effort: the load's component along the joint axis.
-    const Vec3& load = s.type == JointType::Linear ? M.f : M.n;
-    effort[s.dof] += s.ratio * kin.axes[i].dot(load);
+    const Vec3& load = stage.type == JointType::Linear ? link.force : link.moment;
+    effort[stage.dof] += stage.ratio * kin.axes[i].dot(load);
 
-    Motion& P = m[s.parent + 1];
-    const Vec3 r = kin.bodies[i + 1].p - kin.bodies[s.parent + 1].p;
-    P.f += M.f;
-    P.n += M.n + r.cross(M.f);
+    Motion& parent = motions[stage.parent + 1];
+    const Vec3 offset = kin.bodies[i + 1].translation - kin.bodies[stage.parent + 1].translation;
+    parent.force += link.force;
+    parent.moment += link.moment + offset.cross(link.force);
   }
 
   // Add the effort that accelerates the motor rotors.
-  for (int d = 0; d < numDofs(); ++d) {
-    if (const auto& mo = dofs[d].motor) {
-      effort[d] += mo->count * mo->rotor_inertia * mo->gearing * mo->gearing * qdd[d];
+  for (int joint = 0; joint < numDofs(); ++joint) {
+    if (const auto& motor = dofs[joint].motor) {
+      effort[joint] += motor->count * motor->rotor_inertia * motor->gearing * motor->gearing *
+                       acceleration[joint];
     }
   }
 }
 
-Distance RobotModel::pairDistance(int i, const Kinematics& kin, double cutoff) const {
-  const CollisionPair& p = pairs[i];
-  return shapeDistance(shapesOf(p.body_a)[p.shape_a], kin.bodies[p.body_a],
-                       shapesOf(p.body_b)[p.shape_b], kin.bodies[p.body_b], cutoff);
+Distance RobotModel::pairDistance(int pair, const Kinematics& kin, double cutoff) const {
+  const CollisionPair& collision_pair = pairs[pair];
+  return shapeDistance(shapesOf(collision_pair.body_a)[collision_pair.shape_a],
+                       kin.bodies[collision_pair.body_a],
+                       shapesOf(collision_pair.body_b)[collision_pair.shape_b],
+                       kin.bodies[collision_pair.body_b], cutoff);
 }
 
-void RobotModel::addDistanceGradient(int pair, const Kinematics& kin, const Distance& d,
+void RobotModel::addDistanceGradient(int pair, const Kinematics& kin, const Distance& distance,
                                      double scale, VecX& grad) const {
   // Adds the contribution of every joint between the base and the shape.
   auto chain = [&](int body, const Vec3& point, double sign) {
     for (int i = body - 1; i >= 0; i = stages[i].parent) {
-      const Stage& s = stages[i];
-      const Vec3& z = kin.axes[i];
+      const Stage& stage = stages[i];
+      const Vec3& axis = kin.axes[i];
 
-      // g: the point's speed along the normal per unit joint speed.
-      double g;
-      if (s.type == JointType::Linear) {
-        g = d.normal.dot(z);
+      // The point's speed along the normal per unit joint speed.
+      double speed;
+      if (stage.type == JointType::Linear) {
+        speed = distance.normal.dot(axis);
       } else {
-        const Vec3 arm = point - kin.bodies[i + 1].p;
-        g = d.normal.dot(z.cross(arm));
+        const Vec3 arm = point - kin.bodies[i + 1].translation;
+        speed = distance.normal.dot(axis.cross(arm));
       }
-      grad[s.dof] += sign * scale * s.ratio * g;
+      grad[stage.dof] += sign * scale * stage.ratio * speed;
     }
   };
 
-  // Moving a along the normal increases the distance, moving b decreases it.
-  chain(pairs[pair].body_a, d.point_a, 1);
-  chain(pairs[pair].body_b, d.point_b, -1);
+  // Moving shape A along the normal increases the distance, moving shape B decreases it.
+  chain(pairs[pair].body_a, distance.point_a, 1);
+  chain(pairs[pair].body_b, distance.point_b, -1);
 }
 
-std::vector<RobotModel::Contact> RobotModel::contacts(const VecX& q,
+std::vector<RobotModel::Contact> RobotModel::contacts(const VecX& position,
                                                       std::optional<double> threshold) const {
-  const Kinematics kin = forward(q);
+  const Kinematics kin = forward(position);
   std::vector<Contact> out;
   for (int i = 0; i < static_cast<int>(pairs.size()); ++i) {
     const double limit = threshold.value_or(pairs[i].margin);
-    const double d = pairDistance(i, kin, limit).value;
-    if (d < limit) {
-      out.push_back({i, d});
+    const double distance = pairDistance(i, kin, limit).value;
+    if (distance < limit) {
+      out.push_back({i, distance});
     }
   }
 
-  std::sort(out.begin(), out.end(),
-            [](const Contact& a, const Contact& b) { return a.distance < b.distance; });
+  std::sort(out.begin(), out.end(), [](const Contact& first, const Contact& second) {
+    return first.distance < second.distance;
+  });
   return out;
 }
 

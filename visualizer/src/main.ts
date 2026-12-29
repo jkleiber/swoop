@@ -1,16 +1,25 @@
 import { defaultUnit, defaultUp, hasFixedUnit, isCad, loadCad, UNITS, type CadPart } from './cad';
-import { bodyConfig, changeShape, checkVisuals, findVisual, ownerName, shapeList, shapeName, uniqueShapeName, WORLD, type RobotConfig, type ShapeConfig, type Visual } from './config';
+import {
+  bodyConfig,
+  changeShape,
+  checkVisuals,
+  findVisual,
+  ownerName,
+  shapeList,
+  shapeName,
+  uniqueShapeName,
+  WORLD,
+  type RobotConfig,
+  type ShapeConfig,
+  type Visual,
+} from './config';
 import { loadCore, type Joint, type Plan, type Planner } from './core';
 import { patchJson } from './patch';
 import { reframeShape, RobotView } from './scene';
 import { listRobots, type Robot } from './store';
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
-const el = <K extends keyof HTMLElementTagNameMap>(
-  tag: K,
-  props: Record<string, unknown> = {},
-  ...children: (Node | string)[]
-) => {
+const el = <K extends keyof HTMLElementTagNameMap>(tag: K, props: Record<string, unknown> = {}, ...children: (Node | string)[]) => {
   const e = Object.assign(document.createElement(tag), props);
   e.append(...children);
   return e;
@@ -58,7 +67,9 @@ const guard = (f: () => void | Promise<void>) => async () => {
 /** Replaces the robot. Keeps the pose where the joints are unchanged. */
 function loadConfig(json: string) {
   const loaded = core.load(json);
-  if (loaded.error !== undefined) throw new Error(loaded.error);
+  if (loaded.error !== undefined) {
+    throw new Error(loaded.error);
+  }
   const parsed: RobotConfig = JSON.parse(loaded.config);
   try {
     checkVisuals(parsed);
@@ -92,7 +103,9 @@ function loadConfig(json: string) {
 
 /** Applies an edit made through the UI, and reflects it in the JSON editor. */
 function editConfig(edit: (c: RobotConfig) => void) {
-  if (broken) throw new Error('Correct the configuration first, then press Apply.');
+  if (broken) {
+    throw new Error('Correct the configuration first, then press Apply.');
+  }
   const next = structuredClone(config);
   edit(next);
   loadConfig(patchJson(source, next));
@@ -105,7 +118,9 @@ let saving = false;
 
 /** Writes the configuration to its file. Edits made meanwhile are saved after. */
 async function save() {
-  if (saving || source === saved) return;
+  if (saving || source === saved) {
+    return;
+  }
   const target = robot;
   if (!target?.save) {
     showSave('Not saved: this robot has no file on the server. Use Download to keep your changes.', true);
@@ -117,7 +132,9 @@ async function save() {
       const text = source;
       showSave('Saving…');
       const theirs = await target.save(saved, text);
-      if (robot !== target) break;
+      if (robot !== target) {
+        break;
+      }
       if (theirs !== null) {
         showConflict(target, theirs);
         break;
@@ -128,11 +145,15 @@ async function save() {
   } catch (e) {
     const retry = el('button', { className: 'small', textContent: 'Try again' });
     retry.onclick = () => void save();
-    if (robot === target) showSave(`Not saved: ${e instanceof Error ? e.message : e}.`, true, retry);
+    if (robot === target) {
+      showSave(`Not saved: ${e instanceof Error ? e.message : e}.`, true, retry);
+    }
   } finally {
     saving = false;
   }
-  if (robot !== target) void save(); // the new robot was edited while this one was saving
+  if (robot !== target) {
+    void save(); // the new robot was edited while this one was saving
+  }
 }
 
 function showSave(message: string, problem = false, ...actions: Node[]) {
@@ -157,13 +178,14 @@ function showConflict(target: Robot, theirs: string) {
 
 const mayDiscard = () => source === saved || confirm('Your latest changes are not saved. Discard them?');
 addEventListener('beforeunload', (e) => {
-  if (source !== saved) e.preventDefault();
+  if (source !== saved) {
+    e.preventDefault();
+  }
 });
 
 const DEGREES = 180 / Math.PI;
 const clamp = (x: number, j: Joint) => Math.min(Math.max(x, j.lower), j.upper);
-const format = (x: number, j: Joint) =>
-  j.type === 'linear' ? `${x.toFixed(3)} m` : `${((x * 180) / Math.PI).toFixed(1)}°`;
+const format = (x: number, j: Joint) => (j.type === 'linear' ? `${x.toFixed(3)} m` : `${((x * 180) / Math.PI).toFixed(1)}°`);
 
 function buildJoints() {
   $('joints').replaceChildren(
@@ -199,7 +221,13 @@ function buildJoints() {
         input.value = String(goal[i]);
       });
       show();
-      return el('div', { className: 'slider' }, el('span', { textContent: j.name, title: j.name }), input, el('span', { className: 'value' }, box, el('span', { textContent: linear ? 'm' : '°' })));
+      return el(
+        'div',
+        { className: 'slider' },
+        el('span', { textContent: j.name, title: j.name }),
+        input,
+        el('span', { className: 'value' }, box, el('span', { textContent: linear ? 'm' : '°' })),
+      );
     }),
   );
   $('velocities').replaceChildren(
@@ -219,8 +247,12 @@ function buildJoints() {
 }
 
 function showVelocity() {
-  $('velocities').querySelectorAll('input').forEach((e, i) => (e.value = String(velocity[i])));
-  $('velocities').querySelectorAll('output').forEach((e, i) => (e.textContent = `${format(velocity[i], joints[i])}/s`));
+  $('velocities')
+    .querySelectorAll('input')
+    .forEach((e, i) => (e.value = String(velocity[i])));
+  $('velocities')
+    .querySelectorAll('output')
+    .forEach((e, i) => (e.textContent = `${format(velocity[i], joints[i])}/s`));
 }
 
 function refresh() {
@@ -230,10 +262,9 @@ function refresh() {
   view.setPose(planner.poses(current), contacts);
   view.setGoal(atGoal ? null : planner.poses(goal), refused || goalContacts.some((c) => c.distance <= 0));
 
-  const rows = [
-    ...contacts.map((c) => ({ ...c, where: '' })),
-    ...goalContacts.map((c) => ({ ...c, where: 'At the goal: ' })),
-  ].filter((c, i, all) => all.findIndex((o) => o.name === c.name) === i);
+  const rows = [...contacts.map((c) => ({ ...c, where: '' })), ...goalContacts.map((c) => ({ ...c, where: 'At the goal: ' }))].filter(
+    (c, i, all) => all.findIndex((o) => o.name === c.name) === i,
+  );
   $('contact-count').textContent = rows.length ? `(${rows.length})` : ''; // seen when collapsed too
   if (!rows.length) {
     $('contacts').replaceChildren(el('p', { className: 'muted', textContent: 'Clear at the current pose and the goal.' }));
@@ -271,20 +302,21 @@ function showRefusal(p: Plan, moving: boolean) {
 
 /** The goal, start or robot changed, so the last answer no longer applies. */
 function clearRefusal() {
-  if (!refused) return;
+  if (!refused) {
+    return;
+  }
   refused = false;
   $('infeasible').hidden = true;
   $('status').className = '';
-  if (!plan?.ok) $('status').textContent = 'Set a goal, then move to it.';
+  if (!plan?.ok) {
+    $('status').textContent = 'Set a goal, then move to it.';
+  }
 }
 
 function makePlan() {
   clearRefusal();
   const speed = Number($<HTMLInputElement>('speed').value);
-  const next = planner.plan(
-    { start: current, startVelocity: velocity, startAcceleration: acceleration, goal, velocityScale: speed },
-    1 / 240,
-  );
+  const next = planner.plan({ start: current, startVelocity: velocity, startAcceleration: acceleration, goal, velocityScale: speed }, 1 / 240);
   if (!next.ok) {
     const moving = playing !== null; // a motion in progress carries on rather than freeze mid-air
     if (!moving) {
@@ -313,9 +345,7 @@ function showPlan() {
     return;
   }
   const solve = `${(plan.solveTime * 1000).toFixed(0)} ms`;
-  const near = plan.closestPair && plan.minDistance < 0.05
-    ? ` Closest approach ${(plan.minDistance * 1000).toFixed(0)} mm, between ${plan.closestPair}.`
-    : '';
+  const near = plan.closestPair && plan.minDistance < 0.05 ? ` Closest approach ${(plan.minDistance * 1000).toFixed(0)} mm, between ${plan.closestPair}.` : '';
   $('status').textContent = plan.duration === 0 ? 'Already at the goal.' : `${plan.duration.toFixed(2)} s move, planned in ${solve}.${near}`;
 
   const columns = [
@@ -339,14 +369,15 @@ function showPlan() {
 }
 
 function showTime(t: number) {
-  if (!plan?.ok) return;
+  if (!plan?.ok) {
+    return;
+  }
   const n = joints.length;
   const last = plan.positions.length / n - 1;
   const x = Math.min(t / plan.period, last);
   const i = Math.min(Math.floor(x), Math.max(last - 1, 0));
   const k = Math.min(i + 1, last);
-  const at = (samples: Float64Array) =>
-    joints.map((_, j) => samples[i * n + j] + (x - i) * (samples[k * n + j] - samples[i * n + j]));
+  const at = (samples: Float64Array) => joints.map((_, j) => samples[i * n + j] + (x - i) * (samples[k * n + j] - samples[i * n + j]));
   const done = t >= plan.duration; // holding still, whatever the braking was
   current = at(plan.positions);
   velocity = done ? joints.map(() => 0) : at(plan.velocities);
@@ -359,16 +390,22 @@ function showTime(t: number) {
 
 function animate(now: number) {
   requestAnimationFrame(animate);
-  if (playing === null || !plan?.ok) return;
+  if (playing === null || !plan?.ok) {
+    return;
+  }
   const t = Math.min((now - playing) / 1000, plan.duration);
   showTime(Math.max(t, 0));
-  if (t >= plan.duration) playing = null;
+  if (t >= plan.duration) {
+    playing = null;
+  }
 }
 
 function randomGoal() {
   for (let i = 0; i < 1000; i++) {
     goal = joints.map((j) => j.lower + Math.random() * (j.upper - j.lower));
-    if (!planner.contacts(goal).length) break;
+    if (!planner.contacts(goal).length) {
+      break;
+    }
   }
   clearRefusal();
   buildJoints();
@@ -407,7 +444,9 @@ function setVisual(part: CadPart, body: number | null, change: Partial<Visual> =
       const list = bodyConfig(cfg, found.body).visual!;
       list.splice(list.indexOf(found.visual), 1);
     }
-    if (body === null) return;
+    if (body === null) {
+      return;
+    }
     const base: Visual = found?.visual ?? {
       mesh: part.file,
       ...(siblings.length > 1 ? { part: part.name, frame: 'base' as const } : {}),
@@ -424,7 +463,12 @@ const allShapes = () =>
   [...config.stages.map((_, i) => i + 1), 0, WORLD]
     .sort((a, b) => (a === WORLD ? 1 : b === WORLD ? -1 : a - b))
     .flatMap((owner) =>
-      ((owner === WORLD ? config.obstacles : bodyConfig(config, owner).collision) ?? []).map((shape, index) => ({ owner, shape, index, name: shapeName(shape, index) })),
+      ((owner === WORLD ? config.obstacles : bodyConfig(config, owner).collision) ?? []).map((shape, index) => ({
+        owner,
+        shape,
+        index,
+        name: shapeName(shape, index),
+      })),
     );
 
 type NamedShape = ReturnType<typeof allShapes>[number];
@@ -435,13 +479,8 @@ const named = (s: NamedShape, rule: string) => rule === ownerName(config, s.owne
 function select(key: string | null) {
   selected = key;
   const [kind, a, b] = key?.split('\n') ?? [];
-  const shapes = allShapes().filter((s) =>
-    kind === 'pair' ? named(s, a) || named(s, b) : shapeKey(s.owner, s.name) === key,
-  );
-  view.select(
-    parts.find((p) => partKey(p) === key) ??
-      shapes.map((s) => ({ body: Math.max(s.owner, 0), name: s.name, obstacle: s.owner === WORLD })),
-  );
+  const shapes = allShapes().filter((s) => (kind === 'pair' ? named(s, a) || named(s, b) : shapeKey(s.owner, s.name) === key));
+  view.select(parts.find((p) => partKey(p) === key) ?? shapes.map((s) => ({ body: Math.max(s.owner, 0), name: s.name, obstacle: s.owner === WORLD })));
   for (const card of document.querySelectorAll<HTMLElement>('.card')) {
     const on = card.dataset.key === key;
     card.classList.toggle('selected', on);
@@ -459,7 +498,9 @@ function card(className: string, key: string, label: string, ...children: Node[]
   // Working on an item's settings selects it too.
   const activate = (e: Event) => {
     // A click that rebuilt the list still reaches the card it replaced.
-    if (e.target !== name && selected !== key && box.isConnected && !rebuilding) select(key);
+    if (e.target !== name && selected !== key && box.isConnected && !rebuilding) {
+      select(key);
+    }
   };
   box.addEventListener('click', activate);
   box.addEventListener('focusin', activate);
@@ -474,7 +515,9 @@ function replaceCards(list: HTMLElement, cards: HTMLElement[]) {
   const focused = controls().indexOf(document.activeElement as HTMLElement);
   list.replaceChildren(...cards);
   rebuilding = true; // giving the focus back is not the user picking a card
-  if (focused >= 0) controls()[focused]?.focus({ preventScroll: true });
+  if (focused >= 0) {
+    controls()[focused]?.focus({ preventScroll: true });
+  }
   rebuilding = false;
 }
 
@@ -489,20 +532,25 @@ function numbers(label: string, values: number[], scale: number, change: (next: 
       input.value = String(+(value * scale).toFixed(4));
       input.onchange = () =>
         // Once Tab has moved the focus on, so that rebuilding the list keeps it.
-        setTimeout(guard(() => {
-          if (input.value !== '') change(values.map((v, i) => (i === axis ? Number(input.value) / scale : v)));
-        }));
+        setTimeout(
+          guard(() => {
+            if (input.value !== '') {
+              change(values.map((v, i) => (i === axis ? Number(input.value) / scale : v)));
+            }
+          }),
+        );
       return input;
     }),
   );
 }
 
-
 function buildLimits() {
   const columns = ['Min', 'Max', 'Speed', 'Accel'];
   const rows = config.stages.flatMap((stage) => {
     const joint = joints.find((j) => j.name === stage.name);
-    if (!stage.limits || !joint) return []; // follows another stage
+    if (!stage.limits || !joint) {
+      return []; // follows another stage
+    }
     const linear = joint.type === 'linear';
     const scale = linear ? 1 : DEGREES;
     const unit = linear ? 'm' : '°';
@@ -512,20 +560,27 @@ function buildLimits() {
       const input = el('input', { type: 'number', step: 'any', ariaLabel: label, title: `${label}, ${unit}${['', '', '/s', '/s²'][column]}` });
       input.value = String(+(value * scale).toFixed(3));
       input.onchange = () =>
-        setTimeout(guard(() => {
-          try {
-            if (input.value === '') throw new Error(`${label} needs a number.`);
-            editConfig((cfg) => {
-              const limits = cfg.stages.find((s) => s.name === stage.name)!.limits!;
-              const next = Math.round((Number(input.value) / scale) * 1e6) / 1e6;
-              if (column < 2) limits.position[column] = next;
-              else limits[column === 2 ? 'velocity' : 'acceleration'] = next;
-            });
-          } catch (e) {
-            buildLimits(); // put back the values still in use
-            throw e;
-          }
-        }));
+        setTimeout(
+          guard(() => {
+            try {
+              if (input.value === '') {
+                throw new Error(`${label} needs a number.`);
+              }
+              editConfig((cfg) => {
+                const limits = cfg.stages.find((s) => s.name === stage.name)!.limits!;
+                const next = Math.round((Number(input.value) / scale) * 1e6) / 1e6;
+                if (column < 2) {
+                  limits.position[column] = next;
+                } else {
+                  limits[column === 2 ? 'velocity' : 'acceleration'] = next;
+                }
+              });
+            } catch (e) {
+              buildLimits(); // put back the values still in use
+              throw e;
+            }
+          }),
+        );
       return input;
     });
     return [el('div', { className: 'limits' }, el('span', { textContent: `${stage.name}, ${unit}`, title: stage.name }), ...inputs)];
@@ -546,9 +601,13 @@ function buildIgnored() {
   const unlisted = new Map<string, { a: NamedShape; b: NamedShape; skipped: boolean }[]>();
   shapes.forEach((a, i) => {
     for (const b of shapes.slice(i + 1)) {
-      if (Math.max(a.owner, 0) === Math.max(b.owner, 0) || rules.some((r) => covers(r, a, b))) continue;
+      if (Math.max(a.owner, 0) === Math.max(b.owner, 0) || rules.some((r) => covers(r, a, b))) {
+        continue;
+      }
       const key = `${a.owner} ${b.owner}`;
-      if (!unlisted.has(key)) unlisted.set(key, []);
+      if (!unlisted.has(key)) {
+        unlisted.set(key, []);
+      }
       unlisted.get(key)!.push({ a, b, skipped: !isChecked(a, b) });
     }
   });
@@ -560,17 +619,34 @@ function buildIgnored() {
 
   const cards = [
     ...rules.map(([a, b], index) => {
-      const restore = el('button', { className: 'small remove', textContent: 'Remove', title: 'Stop ignoring this pair', ariaLabel: `Stop ignoring ${a} and ${b}` });
+      const restore = el('button', {
+        className: 'small remove',
+        textContent: 'Remove',
+        title: 'Stop ignoring this pair',
+        ariaLabel: `Stop ignoring ${a} and ${b}`,
+      });
       restore.onclick = guard(() => editConfig((cfg) => cfg.collision!.ignore!.splice(index, 1)));
       const box = card('ignored', pairKey(a, b), `${a} and ${b}`, restore);
       const partly = shapes.some((x) => shapes.some((y) => covers([a, b], x, y) && isChecked(x, y)));
-      if (partly) box.append(el('p', { className: 'hint', textContent: 'Still checked where a "pairs" rule says so.' }));
+      if (partly) {
+        box.append(el('p', { className: 'hint', textContent: 'Still checked where a "pairs" rule says so.' }));
+      }
       return box;
     }),
-    ...skipped.map(([a, b]) => card('ignored', pairKey(a, b), `${a} and ${b}`, el('span'), el('p', { className: 'hint', textContent: 'Not listed under "pairs", and "default" is "none".' }))),
+    ...skipped.map(([a, b]) =>
+      card(
+        'ignored',
+        pairKey(a, b),
+        `${a} and ${b}`,
+        el('span'),
+        el('p', { className: 'hint', textContent: 'Not listed under "pairs", and "default" is "none".' }),
+      ),
+    ),
   ];
   replaceCards($('ignored'), cards);
-  if (!cards.length) $('ignored').append(el('p', { className: 'muted', textContent: 'None: every pair of shapes on different stages is checked.' }));
+  if (!cards.length) {
+    $('ignored').append(el('p', { className: 'muted', textContent: 'None: every pair of shapes on different stages is checked.' }));
+  }
 }
 
 function buildShapes() {
@@ -595,16 +671,24 @@ function buildShapes() {
 
       const rename = el('input', { type: 'text', value: name, ariaLabel: 'Name' });
       rename.onchange = () =>
-        setTimeout(guard(() => {
-          const next = rename.value.trim();
-          if (next === name) return;
-          if (!next || next.includes('/')) {
-            buildShapes();
-            throw new Error('A collision shape needs a name without "/".');
-          }
-          update({ name: next });
-        }));
-      const body = el('select', { ariaLabel: 'Moves with', title: 'Moves with' }, ...owners.map(([o, text]) => el('option', { value: String(o), textContent: text })));
+        setTimeout(
+          guard(() => {
+            const next = rename.value.trim();
+            if (next === name) {
+              return;
+            }
+            if (!next || next.includes('/')) {
+              buildShapes();
+              throw new Error('A collision shape needs a name without "/".');
+            }
+            update({ name: next });
+          }),
+        );
+      const body = el(
+        'select',
+        { ariaLabel: 'Moves with', title: 'Moves with' },
+        ...owners.map(([o, text]) => el('option', { value: String(o), textContent: text })),
+      );
       body.value = String(owner);
       body.onchange = guard(() => {
         const to = Number(body.value);
@@ -645,8 +729,13 @@ function buildShapes() {
 function buildParts() {
   const bodies = planner.bodies();
   const missing = new Set<string>();
-  for (let b = 0; b < bodies.length; b++)
-    for (const v of bodyConfig(config, b).visual ?? []) if (!parts.some((p) => p.file === v.mesh)) missing.add(v.mesh);
+  for (let b = 0; b < bodies.length; b++) {
+    for (const v of bodyConfig(config, b).visual ?? []) {
+      if (!parts.some((p) => p.file === v.mesh)) {
+        missing.add(v.mesh);
+      }
+    }
+  }
   $('cad-hint').textContent = missing.size
     ? `This robot expects ${[...missing].join(', ')}. Drop the files anywhere on the page.`
     : 'Drop STEP, STL, OBJ or glTF files anywhere on the page.';
@@ -670,16 +759,44 @@ function buildParts() {
         ),
       );
       const box = card('part', partKey(part), part.name ? `${part.file}: ${part.name}` : part.file, row);
-      if (!match) box.append(el('p', { className: 'hint', textContent: 'Not in the 3D view until you choose what it moves with.' }));
-      if (!match || !visual) return box;
+      if (!match) {
+        box.append(el('p', { className: 'hint', textContent: 'Not in the 3D view until you choose what it moves with.' }));
+      }
+      if (!match || !visual) {
+        return box;
+      }
 
       const update = (change: Partial<Visual>) => setVisual(part, match.body, change);
       row.append(
-        pick('Modelled relative to', [['link', 'from its joint'], ['base', 'in robot position']], visual.frame ?? 'link', (v) => update({ frame: v as Visual['frame'] })),
-        pick('Up axis', [['z', 'Z up'], ['y', 'Y up']], visual.up ?? defaultUp(part.file), (v) => update({ up: v as Visual['up'] })),
+        pick(
+          'Modelled relative to',
+          [
+            ['link', 'from its joint'],
+            ['base', 'in robot position'],
+          ],
+          visual.frame ?? 'link',
+          (v) => update({ frame: v as Visual['frame'] }),
+        ),
+        pick(
+          'Up axis',
+          [
+            ['z', 'Z up'],
+            ['y', 'Y up'],
+          ],
+          visual.up ?? defaultUp(part.file),
+          (v) => update({ up: v as Visual['up'] }),
+        ),
       );
-      if (!hasFixedUnit(part.file))
-        row.append(pick('Units', Object.keys(UNITS).map((u) => [u, u]), visual.units ?? defaultUnit(part.file), (v) => update({ units: v as Visual['units'] })));
+      if (!hasFixedUnit(part.file)) {
+        row.append(
+          pick(
+            'Units',
+            Object.keys(UNITS).map((u) => [u, u]),
+            visual.units ?? defaultUnit(part.file),
+            (v) => update({ units: v as Visual['units'] }),
+          ),
+        );
+      }
       const fit = el('button', { className: 'small', textContent: 'Add collision box', title: 'Adds one box around this whole part to the collision shapes' });
       fit.onclick = guard(() => addCollisionBox(part, match.body));
       row.append(fit);
@@ -693,10 +810,17 @@ function buildParts() {
 }
 
 function addCollisionBox(part: CadPart, body: number, bounds = view.partBounds(part)) {
-  if (!bounds) return;
+  if (!bounds) {
+    return;
+  }
   const pair = [0, 1, 2].map((i) => [bounds.min.getComponent(i), bounds.max.getComponent(i)]);
   const name = (part.name || part.file.replace(/\.[^.]+$/, '')).replaceAll('/', '_');
-  addBox(body, name, pair.map(([a, b]) => b - a), pair.map(([a, b]) => (a + b) / 2));
+  addBox(
+    body,
+    name,
+    pair.map(([a, b]) => b - a),
+    pair.map(([a, b]) => (a + b) / 2),
+  );
 }
 
 /** Adds a box, selects it, and leaves its name ready to type over. */
@@ -719,10 +843,14 @@ function showPicking(on: boolean) {
 }
 
 function fitPiece() {
-  if ($('fit-piece').getAttribute('aria-pressed') === 'true') return view.cancelPick();
+  if ($('fit-piece').getAttribute('aria-pressed') === 'true') {
+    return view.cancelPick();
+  }
   view.pickPiece((piece) => {
     showPicking(false);
-    if (piece) void guard(() => addCollisionBox(piece.part, piece.body, piece.bounds))();
+    if (piece) {
+      void guard(() => addCollisionBox(piece.part, piece.body, piece.bounds))();
+    }
   });
   showPicking(true);
 }
@@ -741,7 +869,9 @@ async function addFiles(files: File[]) {
   const configs = files.filter((f) => /\.json$/i.test(f.name));
   const cad = files.filter((f) => isCad(f.name));
   const other = files.filter((f) => !configs.includes(f) && !cad.includes(f));
-  if (configs.length > 1) throw new Error('Open one configuration at a time.');
+  if (configs.length > 1) {
+    throw new Error('Open one configuration at a time.');
+  }
   const problems: string[] = other.map((f) => `${f.name} is not a supported file type`);
   for (const f of cad) {
     try {
@@ -753,15 +883,20 @@ async function addFiles(files: File[]) {
   }
   if (configs.length) {
     const text = await configs[0].text();
-    if (!mayDiscard()) return;
+    if (!mayDiscard()) {
+      return;
+    }
     loadConfig(text);
     robot = null; // browsers do not say where an opened file is
     saved = source;
     exampleSelect.value = '';
     showSave(`${configs[0].name} was opened from this computer, so changes are not saved automatically. Use Download to keep them.`);
+  } else {
+    placeParts();
   }
-  else placeParts();
-  if (problems.length) throw new Error(problems.join('. '));
+  if (problems.length) {
+    throw new Error(problems.join('. '));
+  }
 }
 
 async function openRobot(next: Robot) {
@@ -777,16 +912,19 @@ async function openRobot(next: Robot) {
   showSave(next.save ? `Changes save to ${folder}/${next.name}` : 'Changes are not saved. Use Download to keep them.');
   loadConfig(text);
   const files = await next.cad();
-  if (files.length && robot === next) await addFiles(files);
+  if (files.length && robot === next) {
+    await addFiles(files);
+  }
 }
 
 const exampleSelect = $<HTMLSelectElement>('example');
-exampleSelect.append(
-  ...robots.map((r) => el('option', { value: r.name, textContent: r.name.replace('.json', '').replaceAll('_', ' ') })),
-);
+exampleSelect.append(...robots.map((r) => el('option', { value: r.name, textContent: r.name.replace('.json', '').replaceAll('_', ' ') })));
 exampleSelect.onchange = guard(async () => {
-  if (mayDiscard()) await openRobot(robots.find((r) => r.name === exampleSelect.value)!);
-  else exampleSelect.value = robot?.name ?? '';
+  if (mayDiscard()) {
+    await openRobot(robots.find((r) => r.name === exampleSelect.value)!);
+  } else {
+    exampleSelect.value = robot?.name ?? '';
+  }
 });
 
 $('open').onclick = () => $('files').click();
@@ -801,13 +939,17 @@ addEventListener('dragover', (e) => {
   $('view').classList.add('dragging');
 });
 addEventListener('dragleave', (e) => {
-  if (!e.relatedTarget) $('view').classList.remove('dragging');
+  if (!e.relatedTarget) {
+    $('view').classList.remove('dragging');
+  }
 });
 addEventListener('drop', (e) => {
   e.preventDefault();
   $('view').classList.remove('dragging');
   const files = [...(e.dataTransfer?.files ?? [])];
-  if (files.length) void guard(() => addFiles(files))();
+  if (files.length) {
+    void guard(() => addFiles(files))();
+  }
 });
 
 // ---------------------------------------------------------------- controls
@@ -816,7 +958,9 @@ addEventListener('drop', (e) => {
 for (const section of document.querySelectorAll<HTMLDetailsElement>('aside details')) {
   const key = `section:${section.id || section.querySelector('summary')!.firstChild!.textContent!.trim()}`;
   const state = localStorage.getItem(key);
-  if (state) section.open = state === 'open';
+  if (state) {
+    section.open = state === 'open';
+  }
   section.addEventListener('toggle', () => localStorage.setItem(key, section.open ? 'open' : 'closed'));
 }
 
@@ -855,6 +999,9 @@ $('download').onclick = () => {
 };
 
 requestAnimationFrame(animate);
-if (robots.length) await guard(() => openRobot(robots[0]))();
-else showError(`There are no robot configurations in ${folder}.`);
+if (robots.length) {
+  await guard(() => openRobot(robots[0]))();
+} else {
+  showError(`There are no robot configurations in ${folder}.`);
+}
 document.body.dataset.ready = 'true';

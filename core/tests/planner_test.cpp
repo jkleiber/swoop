@@ -16,16 +16,20 @@ VecX vec(std::initializer_list<double> v) {
 
 Planner singleJoint() {
   return Planner(parseConfig(R"({"stages":[{"name":"j","type":"linear","axis":[1,0,0],
-    "limits":{"position":[-5,5],"velocity":2,"acceleration":4}}]})").model);
+    "limits":{"position":[-5,5],"velocity":2,"acceleration":4}}]})")
+                     .model);
 }
 
 VecX freeConfig(const RobotModel& m, std::mt19937& rng) {
   std::uniform_real_distribution<double> u(0, 1);
   while (true) {
     VecX q(m.numDofs());
-    for (int d = 0; d < m.numDofs(); ++d)
+    for (int d = 0; d < m.numDofs(); ++d) {
       q[d] = m.dofs[d].limits.lower + u(rng) * (m.dofs[d].limits.upper - m.dofs[d].limits.lower);
-    if (m.contacts(q).empty()) return q;
+    }
+    if (m.contacts(q).empty()) {
+      return q;
+    }
   }
 }
 
@@ -37,8 +41,9 @@ void expectSafe(const RobotModel& m, const Trajectory& t) {
     const State s = t.sample(t.duration() * i / kSteps);
     const Kinematics k = m.forward(s.position);
     m.inverseDynamics(k, s.velocity, s.acceleration, effort);
-    for (int p = 0; p < static_cast<int>(m.pairs.size()); ++p)
+    for (int p = 0; p < static_cast<int>(m.pairs.size()); ++p) {
       ASSERT_GT(m.pairDistance(p, k).value, m.pairs[p].margin - 2e-4) << m.pairName(p);
+    }
     for (int d = 0; d < m.numDofs(); ++d) {
       const Limits& l = m.dofs[d].limits;
       ASSERT_GT(s.position[d], l.lower - 1e-5);
@@ -72,9 +77,7 @@ TEST(Planner, NearTimeOptimalForSingleJoint) {
 
 TEST(Planner, HonoursBoundaryStates) {
   const Planner p = singleJoint();
-  const PlanResult r = p.plan({.start_position = vec({0}), .start_velocity = vec({-1.5}),
-                               .start_acceleration = vec({1.0}), .goal_position = vec({1}),
-                               .goal_velocity = vec({0.5})});
+  const PlanResult r = p.plan({.start_position = vec({0}), .start_velocity = vec({-1.5}), .start_acceleration = vec({1.0}), .goal_position = vec({1}), .goal_velocity = vec({0.5})});
   ASSERT_TRUE(r.ok()) << r.message;
   const State a = r.trajectory.sample(0), b = r.trajectory.sample(r.trajectory.duration());
   EXPECT_NEAR(a.position[0], 0, 1e-9);
@@ -140,15 +143,21 @@ TEST(Planner, RandomMovesAreSafe) {
       // gripper into the arm, so only moves on the front side are always possible.
       auto pick = [&] {
         VecX q = freeConfig(c.model, rng);
-        while (c.model.numDofs() == 3 && q[1] > 1.4) q = freeConfig(c.model, rng);
+        while (c.model.numDofs() == 3 && q[1] > 1.4) {
+          q = freeConfig(c.model, rng);
+        }
         return q;
       };
       const VecX a = pick(), b = pick();
       const PlanResult r = p.plan({.start_position = a, .goal_position = b});
-      if (!r.ok()) continue;
+      if (!r.ok()) {
+        continue;
+      }
       ++solved;
       expectSafe(c.model, r.trajectory);
-      if (HasFatalFailure()) FAIL() << file << " case " << i;
+      if (HasFatalFailure()) {
+        FAIL() << file << " case " << i;
+      }
     }
     EXPECT_GE(solved, kCount * 95 / 100) << file;
   }
@@ -162,18 +171,19 @@ TEST(Planner, ReplansFromMidTrajectory) {
   int solved = 0, solved_without_acceleration = 0, tried = 0;
   for (int i = 0; i < 60; ++i) {
     const PlanResult first = p.plan({.start_position = freeConfig(c.model, rng), .goal_position = freeConfig(c.model, rng)});
-    if (!first.ok()) continue;
+    if (!first.ok()) {
+      continue;
+    }
     const State s = first.trajectory.sample(0.4 * first.trajectory.duration());
     // Same goal: a feasible continuation is known to exist.
     ++tried;
-    const PlanResult r = p.plan({.start_position = s.position, .start_velocity = s.velocity,
-                                 .start_acceleration = s.acceleration,
-                                 .goal_position = first.trajectory.sample(1e9).position});
+    const PlanResult r = p.plan({.start_position = s.position, .start_velocity = s.velocity, .start_acceleration = s.acceleration, .goal_position = first.trajectory.sample(1e9).position});
     solved += r.ok();
     // Encoders give velocity but rarely a usable acceleration.
-    const PlanResult v = p.plan({.start_position = s.position, .start_velocity = s.velocity,
-                                 .goal_position = first.trajectory.sample(1e9).position});
-    if (!v.ok()) continue;
+    const PlanResult v = p.plan({.start_position = s.position, .start_velocity = s.velocity, .goal_position = first.trajectory.sample(1e9).position});
+    if (!v.ok()) {
+      continue;
+    }
     ++solved_without_acceleration;
     EXPECT_LT((v.trajectory.sample(0).velocity - s.velocity).norm(), 1e-9);
     expectSafe(c.model, v.trajectory);
@@ -201,7 +211,9 @@ TEST(Planner, FailuresNameTheRealCause) {
     return out.message;
   };
   auto expect = [](const std::string& text, std::initializer_list<const char*> parts) {
-    for (const char* p : parts) EXPECT_NE(text.find(p), std::string::npos) << text;
+    for (const char* p : parts) {
+      EXPECT_NE(text.find(p), std::string::npos) << text;
+    }
   };
   const Config arm = example("elevator_arm.json");
 

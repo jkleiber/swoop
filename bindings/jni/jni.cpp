@@ -16,7 +16,9 @@ std::string toString(JNIEnv* env, jbyteArray utf8) {
 }
 
 VecX toVector(JNIEnv* env, jdoubleArray a) {
-  if (!a) return {};
+  if (!a) {
+    return {};
+  }
   VecX v(env->GetArrayLength(a));
   env->GetDoubleArrayRegion(a, 0, static_cast<jsize>(v.size()), v.data());
   return v;
@@ -24,14 +26,18 @@ VecX toVector(JNIEnv* env, jdoubleArray a) {
 
 jdoubleArray toArray(JNIEnv* env, const double* data, size_t size) {
   jdoubleArray a = env->NewDoubleArray(static_cast<jsize>(size));
-  if (a) env->SetDoubleArrayRegion(a, 0, static_cast<jsize>(size), data);
+  if (a) {
+    env->SetDoubleArrayRegion(a, 0, static_cast<jsize>(size), data);
+  }
   return a;
 }
 
 // UTF-8 bytes, because JNI strings use a different "modified" encoding.
 jbyteArray toBytes(JNIEnv* env, const std::string& s) {
   jbyteArray a = env->NewByteArray(static_cast<jsize>(s.size()));
-  if (a) env->SetByteArrayRegion(a, 0, static_cast<jsize>(s.size()), reinterpret_cast<const jbyte*>(s.data()));
+  if (a) {
+    env->SetByteArrayRegion(a, 0, static_cast<jsize>(s.size()), reinterpret_cast<const jbyte*>(s.data()));
+  }
   return a;
 }
 
@@ -50,7 +56,9 @@ auto guarded(JNIEnv* env, F&& f) -> decltype(f()) {
   } catch (...) {
     message = "unknown native error";
   }
-  if (!env->ExceptionCheck()) env->ThrowNew(env->FindClass(type), message.c_str());
+  if (!env->ExceptionCheck()) {
+    env->ThrowNew(env->FindClass(type), message.c_str());
+  }
   return {};
 }
 
@@ -76,23 +84,30 @@ JNIEXPORT jbyteArray JNICALL Java_io_github_jkleiber_trajopt_Native_describe(JNI
   return guarded(env, [&] {
     const RobotModel& m = planner(handle).model();
     std::string s;
-    for (const Dof& d : m.dofs) s += d.name + "\n";
+    for (const Dof& d : m.dofs) {
+      s += d.name + "\n";
+    }
     s += "\n";
-    for (size_t i = 0; i < m.pairs.size(); ++i) s += m.pairName(static_cast<int>(i)) + "\n";
+    for (size_t i = 0; i < m.pairs.size(); ++i) {
+      s += m.pairName(static_cast<int>(i)) + "\n";
+    }
     return toBytes(env, s);
   });
 }
 
 // Flat [pair index, distance, ...].
 JNIEXPORT jdoubleArray JNICALL Java_io_github_jkleiber_trajopt_Native_contacts(JNIEnv* env, jclass, jlong handle,
-                                                                             jdoubleArray position) {
+                                                                               jdoubleArray position) {
   return guarded(env, [&] {
     const RobotModel& m = planner(handle).model();
     const VecX q = toVector(env, position);
-    if (q.size() != m.numDofs() || !q.allFinite())
+    if (q.size() != m.numDofs() || !q.allFinite()) {
       throw std::invalid_argument("position needs " + std::to_string(m.numDofs()) + " finite values");
+    }
     std::vector<double> out;
-    for (const auto& c : m.contacts(q)) out.insert(out.end(), {static_cast<double>(c.pair), c.distance});
+    for (const auto& c : m.contacts(q)) {
+      out.insert(out.end(), {static_cast<double>(c.pair), c.distance});
+    }
     return toArray(env, out.data(), out.size());
   });
 }
@@ -112,9 +127,13 @@ JNIEXPORT jobject JNICALL Java_io_github_jkleiber_trajopt_Native_plan(
     const PlanResult r = planner(handle).plan(req);
     const MatX& c = r.trajectory.controlPoints();
     jclass type = env->FindClass("io/github/jkleiber/trajopt/Native$RawResult");
-    if (!type) return nullptr;
+    if (!type) {
+      return nullptr;
+    }
     jmethodID init = env->GetMethodID(type, "<init>", "(I[B[DDDDII)V");
-    if (!init) return nullptr;
+    if (!init) {
+      return nullptr;
+    }
     return env->NewObject(type, init, static_cast<jint>(r.status), toBytes(env, r.message),
                           toArray(env, c.data(), static_cast<size_t>(c.size())), r.trajectory.dt(), r.solve_time,
                           r.validation.min_distance, static_cast<jint>(r.validation.closest_pair),

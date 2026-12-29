@@ -21,8 +21,9 @@ struct Box {
   Vec3 support(const Vec3& d) const {
     Vec3 local = R.transpose() * d;
     const double eps = 1e-9 * d.norm();
-    for (int i = 0; i < 3; ++i)
+    for (int i = 0; i < 3; ++i) {
       local[i] = local[i] > eps ? h[i] : (local[i] < -eps ? -h[i] : 0.0);
+    }
     return c + R * local;
   }
   double extent(const Vec3& d) const { return (R.transpose() * d).cwiseAbs().dot(h); }
@@ -74,8 +75,11 @@ Vec3 reduceSimplex(std::array<Vertex, 4>& s, int& n, std::array<double, 4>& bary
   std::array<double, 4> best_l{};
   for (int mask = 1; mask < (1 << n); ++mask) {
     int idx[4], m = 0;
-    for (int i = 0; i < n; ++i)
-      if (mask >> i & 1) idx[m++] = i;
+    for (int i = 0; i < n; ++i) {
+      if (mask >> i & 1) {
+        idx[m++] = i;
+      }
+    }
     std::array<double, 4> l{};
     if (m == 1) {
       l[0] = 1;
@@ -85,31 +89,41 @@ Vec3 reduceSimplex(std::array<Vertex, 4>& s, int& n, std::array<double, 4>& bary
       const Vec3 e1 = s[idx[1]].w - o;
       const double g11 = e1.squaredNorm(), r1 = -e1.dot(o);
       if (m == 2) {
-        if (g11 <= 1e-24) continue;
+        if (g11 <= 1e-24) {
+          continue;
+        }
         l[1] = r1 / g11;
       } else {
         const Vec3 e2 = s[idx[2]].w - o;
         if (m == 3) {
           const double g22 = e2.squaredNorm(), g12 = e1.dot(e2), r2 = -e2.dot(o);
           const double det = g11 * g22 - g12 * g12;
-          if (det <= 1e-12 * g11 * g22) continue;  // degenerate; a subset covers it
+          if (det <= 1e-12 * g11 * g22) {
+            continue;  // degenerate; a subset covers it
+          }
           l[1] = (g22 * r1 - g12 * r2) / det;
           l[2] = (g11 * r2 - g12 * r1) / det;
         } else {
           const Vec3 e3 = s[idx[3]].w - o;
           const Vec3 n23 = e2.cross(e3);
           const double det = e1.dot(n23);
-          if (det * det <= 1e-12 * g11 * e2.squaredNorm() * e3.squaredNorm()) continue;
+          if (det * det <= 1e-12 * g11 * e2.squaredNorm() * e3.squaredNorm()) {
+            continue;
+          }
           l[1] = -o.dot(n23) / det;
           l[2] = -o.dot(e3.cross(e1)) / det;
           l[3] = -o.dot(e1.cross(e2)) / det;
         }
       }
       l[0] = 1 - l[1] - l[2] - l[3];
-      if (*std::min_element(l.begin(), l.begin() + m) < 0) continue;
+      if (*std::min_element(l.begin(), l.begin() + m) < 0) {
+        continue;
+      }
     }
     Vec3 p = Vec3::Zero();
-    for (int i = 0; i < m; ++i) p += l[i] * s[idx[i]].w;
+    for (int i = 0; i < m; ++i) {
+      p += l[i] * s[idx[i]].w;
+    }
     const double d = p.squaredNorm();
     if (d < best) {
       best = d;
@@ -119,8 +133,11 @@ Vec3 reduceSimplex(std::array<Vertex, 4>& s, int& n, std::array<double, 4>& bary
     }
   }
   int m = 0;
-  for (int i = 0; i < n; ++i)
-    if (best_mask >> i & 1) s[m++] = s[i];
+  for (int i = 0; i < n; ++i) {
+    if (best_mask >> i & 1) {
+      s[m++] = s[i];
+    }
+  }
   n = m;
   bary = best_l;
   return best_p;
@@ -136,13 +153,21 @@ double gjk(const Box& A, const Box& B, Vec3& pa, Vec3& pb) {
   const double scale2 = std::max(v.squaredNorm(), A.h.squaredNorm() + B.h.squaredNorm());
   for (int iter = 0; iter < 40; ++iter) {
     const double vv = v.squaredNorm();
-    if (vv <= 1e-18 * std::max(1.0, scale2)) return 0;
+    if (vv <= 1e-18 * std::max(1.0, scale2)) {
+      return 0;
+    }
     const Vec3 a = A.support(-v), b = B.support(v);
     const Vec3 w = a - b;
-    if (vv - v.dot(w) <= 1e-10 * vv) break;
+    if (vv - v.dot(w) <= 1e-10 * vv) {
+      break;
+    }
     bool repeat = false;
-    for (int i = 0; i < n; ++i) repeat |= (s[i].w - w).squaredNorm() < 1e-24;
-    if (repeat || n == 4) break;
+    for (int i = 0; i < n; ++i) {
+      repeat |= (s[i].w - w).squaredNorm() < 1e-24;
+    }
+    if (repeat || n == 4) {
+      break;
+    }
     const auto old = s;
     const auto old_bary = bary;
     const int old_n = n;
@@ -179,8 +204,9 @@ Shape Shape::capsule(std::string name, const Vec3& a, const Vec3& b, double radi
   Shape s = sphere(std::move(name), 0.5 * (a + b), radius);
   const Vec3 d = b - a;
   s.half.z() = 0.5 * d.norm();
-  if (s.half.z() > 0)
+  if (s.half.z() > 0) {
     s.pose.R = Eigen::Quaterniond::FromTwoVectors(Vec3::UnitZ(), d).toRotationMatrix();
+  }
   return s;
 }
 
@@ -219,7 +245,9 @@ Distance shapeDistance(const Shape& sa, const Pose& Ta, const Shape& sb, const P
     } else {
       n = A.R.col((k - 6) / 3).cross(B.R.col((k - 6) % 3));
       const double len = n.norm();
-      if (len < 1e-6) continue;
+      if (len < 1e-6) {
+        continue;
+      }
       n /= len;
     }
     double c = n.dot(delta);

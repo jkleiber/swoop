@@ -11,10 +11,7 @@ declare module 'occt-import-js' {
     index: { array: number[] };
   }
   interface Occt {
-    ReadStepFile(
-      data: Uint8Array,
-      params: { linearUnit: 'meter' } | null,
-    ): { success: boolean; meshes: Mesh[] };
+    ReadStepFile(data: Uint8Array, params: { linearUnit: 'meter' } | null): { success: boolean; meshes: Mesh[] };
   }
   const init: (options: { locateFile: () => string }) => Promise<Occt>;
   export default init;

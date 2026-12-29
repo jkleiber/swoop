@@ -18,7 +18,9 @@ struct Random {
     s.pose = pose(0.2);
     s.radius = uniform(0, 0.1);
     const int dims = static_cast<int>(uniform(0, 4));  // point, segment, plate or box
-    for (int i = 0; i < dims; ++i) s.half[i] = uniform(0.05, 0.5);
+    for (int i = 0; i < dims; ++i) {
+      s.half[i] = uniform(0.05, 0.5);
+    }
     return s;
   }
 };
@@ -34,7 +36,9 @@ double referenceDistance(const Shape& a, const Pose& pa, const Shape& b, const P
   for (int i = 0; i < 20000; ++i) {
     x = project(a, pa, y);
     const Vec3 next = project(b, pb, x);
-    if ((next - y).norm() < 1e-13) break;
+    if ((next - y).norm() < 1e-13) {
+      break;
+    }
     y = next;
   }
   return (x - y).norm();
@@ -63,7 +67,9 @@ TEST(Distance, MatchesReferenceWhenSeparated) {
     const Shape a = r.shape(), b = r.shape();
     const Pose pa = r.pose(0.6), pb = r.pose(0.6);
     const double ref = referenceDistance(a, pa, b, pb);
-    if (ref < 1e-3) continue;
+    if (ref < 1e-3) {
+      continue;
+    }
     ++separated;
     const Distance d = shapeDistance(a, pa, b, pb);
     ASSERT_NEAR(d.value, ref - a.radius - b.radius, 2e-5) << "case " << i;
@@ -79,7 +85,9 @@ TEST(Distance, PenetrationIsResolvedByMovingAlongNormal) {
     const Shape a = r.shape(), b = r.shape();
     const Pose pa = r.pose(0.2), pb = r.pose(0.2);
     const Distance d = shapeDistance(a, pa, b, pb);
-    if (d.value >= -1e-6) continue;
+    if (d.value >= -1e-6) {
+      continue;
+    }
     ++penetrating;
     Pose moved = pa;
     moved.p += (-d.value + 1e-3) * d.normal;
@@ -100,7 +108,10 @@ TEST(Distance, CutoffReturnsLowerBound) {
     const double exact = shapeDistance(a, pa, b, pb).value;
     const double quick = shapeDistance(a, pa, b, pb, 0.05).value;
     EXPECT_LE(quick, exact + 1e-7);
-    if (exact <= 0.05) EXPECT_NEAR(quick, exact, 1e-9);
-    else EXPECT_GT(quick, 0.05);
+    if (exact <= 0.05) {
+      EXPECT_NEAR(quick, exact, 1e-9);
+    } else {
+      EXPECT_GT(quick, 0.05);
+    }
   }
 }

@@ -56,6 +56,14 @@ if(TRAJOPT_BUILD_TESTS AND NOT EMSCRIPTEN)
   target_compile_definitions(trajopt_tests PRIVATE ROBOTS_DIR="${CMAKE_SOURCE_DIR}/core/tests/robots")
   include(GoogleTest)
   gtest_discover_tests(trajopt_tests)
+
+  # Fails on code that `clang-format -i` would change, such as an if without braces.
+  find_program(CLANG_FORMAT NAMES clang-format clang-format-18)
+  if(CLANG_FORMAT)
+    file(GLOB_RECURSE _sources CONFIGURE_DEPENDS core/*.cpp core/*.hpp bindings/*.cpp)
+    add_test(NAME Format COMMAND ${CLANG_FORMAT} --dry-run -Werror ${_sources}
+             WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+  endif()
   add_executable(trajopt_bench core/bench/bench.cpp)
   target_link_libraries(trajopt_bench PRIVATE trajopt)
 endif()

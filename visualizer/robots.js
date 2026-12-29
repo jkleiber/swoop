@@ -25,7 +25,9 @@ export function robots(dir = process.env.TRAJOPT_ROBOTS ?? fileURLToPath(new URL
     let size = 0;
     const chunks = [];
     for await (const chunk of req) {
-      if ((size += chunk.length) > MAX_SIZE) return null;
+      if ((size += chunk.length) > MAX_SIZE) {
+        return null;
+      }
       chunks.push(chunk);
     }
     return JSON.parse(Buffer.concat(chunks).toString('utf8'));
@@ -40,26 +42,40 @@ export function robots(dir = process.env.TRAJOPT_ROBOTS ?? fileURLToPath(new URL
     };
     const path = decodeURIComponent(new URL(req.url, 'http://x').pathname).slice(1);
     const all = await list();
-    if (req.method === 'GET' && path === '') return send(200, { folder: basename(dir), robots: all });
+    if (req.method === 'GET' && path === '') {
+      return send(200, { folder: basename(dir), robots: all });
+    }
 
     // Only names from the listing are ever opened, so paths cannot leave the folder.
     const robot = all.find((r) => r.name === path);
     if (req.method === 'GET') {
-      if (robot) return send(200, { text: await readFile(`${dir}/${path}`, 'utf8') });
+      if (robot) {
+        return send(200, { text: await readFile(`${dir}/${path}`, 'utf8') });
+      }
       const owner = all.find((r) => r.cad.some((f) => path === `cad/${r.name.slice(0, -5)}/${f}`));
-      if (owner) return send(200, await readFile(`${dir}/${path}`), 'application/octet-stream');
+      if (owner) {
+        return send(200, await readFile(`${dir}/${path}`), 'application/octet-stream');
+      }
     }
     if (req.method === 'PUT' && robot) {
       // Other web sites open in the same browser must not be able to write here.
-      if (!req.headers.origin || new URL(req.headers.origin).host !== req.headers.host) return send(403, { error: 'wrong origin' });
+      if (!req.headers.origin || new URL(req.headers.origin).host !== req.headers.host) {
+        return send(403, { error: 'wrong origin' });
+      }
       const { base, text } = (await body(req)) ?? {};
       const errors = [];
-      if (typeof base !== 'string' || typeof text !== 'string') return send(400, { error: 'expected base and text' });
+      if (typeof base !== 'string' || typeof text !== 'string') {
+        return send(400, { error: 'expected base and text' });
+      }
       const value = parse(text, errors);
-      if (errors.length || !Array.isArray(value?.stages)) return send(400, { error: 'not a robot configuration' });
+      if (errors.length || !Array.isArray(value?.stages)) {
+        return send(400, { error: 'not a robot configuration' });
+      }
       const write = writing.then(async () => {
         const current = await readFile(`${dir}/${path}`, 'utf8');
-        if (current !== base) return send(409, { text: current });
+        if (current !== base) {
+          return send(409, { text: current });
+        }
         await writeFile(`${dir}/${path}`, text);
         send(200, {});
       });
@@ -72,7 +88,9 @@ export function robots(dir = process.env.TRAJOPT_ROBOTS ?? fileURLToPath(new URL
   const install = (server) => {
     server.middlewares.use('/robots', (req, res) => {
       handle(req, res).catch((e) => {
-        if (!res.headersSent) res.writeHead(500, { 'content-type': 'application/json' });
+        if (!res.headersSent) {
+          res.writeHead(500, { 'content-type': 'application/json' });
+        }
         res.end(JSON.stringify({ error: e.code ?? 'failed' }));
       });
     });

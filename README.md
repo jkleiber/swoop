@@ -146,3 +146,13 @@ Limitations:
 
 STEP import uses [occt-import-js](https://github.com/kovacsv/occt-import-js) (LGPL-2.1), loaded as a
 separate file by the visualizer only.
+
+## Code style
+
+Every `if`, `else` and loop has braces, with its body on its own line. The test suites check this:
+
+| | Checked by | Fix with |
+| --- | --- | --- |
+| C++ | `ctest`, if clang-format is installed | `clang-format -i <files>` |
+| TypeScript, JavaScript | `npm test` or `npm run lint` | `npm run lint:fix` |
+| Java | `./gradlew build` | by hand |

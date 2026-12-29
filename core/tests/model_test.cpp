@@ -15,8 +15,9 @@ VecX randomVec(int n, double lo, double hi) {
 }
 VecX randomConfig(const RobotModel& m) {
   VecX q = randomVec(m.numDofs(), 0, 1);
-  for (int d = 0; d < m.numDofs(); ++d)
+  for (int d = 0; d < m.numDofs(); ++d) {
     q[d] = m.dofs[d].limits.lower + q[d] * (m.dofs[d].limits.upper - m.dofs[d].limits.lower);
+  }
   return q;
 }
 RobotModel example(const char* file) {
@@ -36,9 +37,11 @@ std::pair<double, double> energy(const RobotModel& m, const VecX& q, const VecX&
     ke += 0.5 * s.mass * v.squaredNorm() + 0.5 * w.dot(s.inertia * w);
     pe -= s.mass * m.gravity.dot(k.bodies[i + 1] * s.com);
   }
-  for (int d = 0; d < m.numDofs(); ++d)
-    if (const auto& mo = m.dofs[d].motor)
+  for (int d = 0; d < m.numDofs(); ++d) {
+    if (const auto& mo = m.dofs[d].motor) {
       ke += 0.5 * mo->count * mo->rotor_inertia * std::pow(mo->gearing * qd[d], 2);
+    }
+  }
   return {ke, pe};
 }
 

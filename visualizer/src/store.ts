@@ -14,7 +14,9 @@ export interface Robot {
 
 const download = async (name: string, url: string) => {
   const r = await fetch(url);
-  if (!r.ok) throw new Error(`${name} could not be loaded`);
+  if (!r.ok) {
+    throw new Error(`${name} could not be loaded`);
+  }
   return new File([await r.arrayBuffer()], name);
 };
 
@@ -29,7 +31,7 @@ async function served(): Promise<{ folder: string; robots: { name: string; cad: 
 
 export async function listRobots(): Promise<{ folder: string; robots: Robot[] }> {
   const server = await served();
-  if (server)
+  if (server) {
     return {
       folder: server.folder,
       robots: server.robots.map(({ name, cad }) => {
@@ -38,7 +40,9 @@ export async function listRobots(): Promise<{ folder: string; robots: Robot[] }>
           name,
           load: async () => {
             const r = await fetch(url);
-            if (!r.ok) throw new Error(`${name} could not be loaded`);
+            if (!r.ok) {
+              throw new Error(`${name} could not be loaded`);
+            }
             return (await r.json()).text;
           },
           cad: () => Promise.all(cad.map((f) => download(f, `robots/cad/${encodeURIComponent(name.slice(0, -5))}/${encodeURIComponent(f)}`))),
@@ -47,13 +51,18 @@ export async function listRobots(): Promise<{ folder: string; robots: Robot[] }>
               throw new Error('the server is not responding');
             });
             const reply = await r.json().catch(() => ({}));
-            if (r.status === 409) return reply.text;
-            if (!r.ok) throw new Error(reply.error ?? `error ${r.status}`);
+            if (r.status === 409) {
+              return reply.text;
+            }
+            if (!r.ok) {
+              throw new Error(reply.error ?? `error ${r.status}`);
+            }
             return null;
           },
         };
       }),
     };
+  }
   return {
     folder: 'examples',
     robots: Object.entries(examples).map(([path, load]) => {

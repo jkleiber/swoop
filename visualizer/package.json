@@ -9,7 +9,9 @@
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview",
     "test:setup": "npx --yes @puppeteer/browsers install chrome-headless-shell@stable --path ../.tools/browser",
-    "test": "node --test test/patch.test.mjs && node test/smoke.mjs"
+    "lint": "biome check",
+    "lint:fix": "biome check --write --unsafe",
+    "test": "biome check && node --test test/patch.test.mjs && node test/smoke.mjs"
   },
   "dependencies": {
     "jsonc-parser": "^3.3.1",
@@ -17,6 +19,7 @@
     "three": "^0.188.0"
   },
   "devDependencies": {
+    "@biomejs/biome": "2.6.12",
     "@types/three": "^0.188.0",
     "puppeteer-core": "^26.3.0",
     "typescript": "^7.1.2",

@@ -64,7 +64,8 @@ struct Limits {
   double jerk = kInf;
 };
 
-enum class JointType { Linear, Rotational };
+enum class JointType { Linear,
+                       Rotational };
 
 struct Stage {
   std::string name;

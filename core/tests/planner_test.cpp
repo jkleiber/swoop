@@ -67,9 +67,12 @@ TEST(Planner, NearTimeOptimalForSingleJoint) {
   const Planner p = singleJoint();
   const PlanResult r = p.plan({.start_position = vec({0}), .goal_position = vec({3})});
   ASSERT_TRUE(r.ok()) << r.message;
+
+  // Duration must be within 8% of the time-optimal profile, and not below it.
   const double optimal = 3.0 / 2 + 2.0 / 4;  // trapezoidal profile
   EXPECT_GT(r.trajectory.duration(), optimal);
   EXPECT_LT(r.trajectory.duration(), optimal * 1.08);
+
   EXPECT_NEAR(r.trajectory.sample(0).position[0], 0, 1e-9);
   EXPECT_NEAR(r.trajectory.sample(1e9).position[0], 3, 1e-9);
   EXPECT_NEAR(r.trajectory.sample(1e9).velocity[0], 0, 1e-9);
@@ -79,6 +82,7 @@ TEST(Planner, HonoursBoundaryStates) {
   const Planner p = singleJoint();
   const PlanResult r = p.plan({.start_position = vec({0}), .start_velocity = vec({-1.5}), .start_acceleration = vec({1.0}), .goal_position = vec({1}), .goal_velocity = vec({0.5})});
   ASSERT_TRUE(r.ok()) << r.message;
+
   const State a = r.trajectory.sample(0), b = r.trajectory.sample(r.trajectory.duration());
   EXPECT_NEAR(a.position[0], 0, 1e-9);
   EXPECT_NEAR(a.velocity[0], -1.5, 1e-9);
@@ -97,9 +101,11 @@ TEST(Planner, VelocityScaleSlowsTheMove) {
 TEST(Planner, RejectsBadRequests) {
   const Config c = example("elevator_arm.json");
   const Planner p(c.model, c.options);
+
   const VecX ok = vec({0.3, 1.0, 0});
   EXPECT_EQ(p.plan({.start_position = vec({0}), .goal_position = ok}).status, PlanStatus::InvalidRequest);
   EXPECT_EQ(p.plan({.start_position = ok, .goal_position = vec({9, 0, 0})}).status, PlanStatus::InvalidRequest);
+
   // Arm pointing straight down into the chassis.
   const VecX hit = vec({0, -1.4, 0});
   EXPECT_EQ(p.plan({.start_position = ok, .goal_position = hit}).status, PlanStatus::GoalInCollision);
@@ -124,6 +130,7 @@ TEST(Planner, GoesAroundAnObstacle) {
      {"name":"b","type":"rotational","axis":[0,0,1],"origin":{"xyz":[0.5,0,0]},
       "limits":{"position":[-2.8,2.8],"velocity":3,"acceleration":15},
       "collision":[{"name":"l","type":"capsule","from":[0,0,0],"to":[0.5,0,0],"radius":0.03}]}]})");
+
   Planner p(c.model, {.max_time = 5});
   const PlanResult r = p.plan({.start_position = vec({-0.8, 0}), .goal_position = vec({0.8, 0})});
   ASSERT_TRUE(r.ok()) << r.message;
@@ -148,7 +155,9 @@ TEST(Planner, RandomMovesAreSafe) {
         }
         return q;
       };
-      const VecX a = pick(), b = pick();
+
+      const VecX a = pick();
+      const VecX b = pick();
       const PlanResult r = p.plan({.start_position = a, .goal_position = b});
       if (!r.ok()) {
         continue;
@@ -168,17 +177,22 @@ TEST(Planner, ReplansFromMidTrajectory) {
   c.options.max_time = 10;
   const Planner p(c.model, c.options);
   std::mt19937 rng(5);
-  int solved = 0, solved_without_acceleration = 0, tried = 0;
+  int solved = 0;
+  int solved_without_acceleration = 0;
+  int tried = 0;
   for (int i = 0; i < 60; ++i) {
+    // Plan a move, and take the state 40% of the way through.
     const PlanResult first = p.plan({.start_position = freeConfig(c.model, rng), .goal_position = freeConfig(c.model, rng)});
     if (!first.ok()) {
       continue;
     }
     const State s = first.trajectory.sample(0.4 * first.trajectory.duration());
+
     // Same goal: a feasible continuation is known to exist.
     ++tried;
     const PlanResult r = p.plan({.start_position = s.position, .start_velocity = s.velocity, .start_acceleration = s.acceleration, .goal_position = first.trajectory.sample(1e9).position});
     solved += r.ok();
+
     // Encoders give velocity but rarely a usable acceleration.
     const PlanResult v = p.plan({.start_position = s.position, .start_velocity = s.velocity, .goal_position = first.trajectory.sample(1e9).position});
     if (!v.ok()) {
@@ -202,7 +216,9 @@ TEST(Planner, SameRequestGivesSamePlan) {
 }
 
 TEST(Planner, FailuresNameTheRealCause) {
-  const VecX a = vec({0.3, 1.0, 0}), g = vec({0.6, 1.2, -0.8});
+  // message() plans a move that must fail and returns the reason. expect() checks its words.
+  const VecX a = vec({0.3, 1.0, 0});
+  const VecX g = vec({0.6, 1.2, -0.8});
   auto message = [](Config c, const PlanRequest& r) {
     c.options.max_time = 5;
     const PlanResult out = Planner(c.model, c.options).plan(r);
@@ -217,10 +233,12 @@ TEST(Planner, FailuresNameTheRealCause) {
   };
   const Config arm = example("elevator_arm.json");
 
+  // 1 A stator limit: the shoulder cannot hold the arm.
   Config weak = arm;
   weak.model.dofs[1].motor->max_stator_current = 1;
   expect(message(weak, {.start_position = a, .goal_position = g}), {"shoulder is too weak to hold", "stator current"});
 
+  // Start too fast to stop before the end of travel, then before a collision.
   expect(message(arm, {.start_position = vec({0.68, 1, 0}), .start_velocity = vec({1.9, 0, 0}), .goal_position = g}),
          {"elevator is moving too fast", "range"});
   expect(message(arm, {.start_position = vec({0, -0.2, 0}), .start_velocity = vec({0, -5.9, 0}), .goal_position = g}),
@@ -242,6 +260,7 @@ TEST(Planner, JoinedStagesCannotFoldIntoEachOther) {
      {"name":"b","type":"rotational","axis":[0,0,1],"origin":{"xyz":[0.5,0,0]},
       "limits":{"position":[-3.1,3.1],"velocity":3,"acceleration":15},
       "collision":[{"name":"l","type":"capsule","from":[0.1,0,0],"to":[0.5,0,0],"radius":0.03}]}]})");
+
   const PlanResult r = Planner(c.model).plan({.start_position = vec({0, 0}), .goal_position = vec({0, 3.1})});
   EXPECT_EQ(r.status, PlanStatus::GoalInCollision);
   EXPECT_NE(r.message.find("a/l and b/l"), std::string::npos) << r.message;

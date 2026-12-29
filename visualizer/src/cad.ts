@@ -57,9 +57,10 @@ export async function loadCad(file: string, data: ArrayBuffer): Promise<CadPart[
       if (!children.length) {
         throw new Error(`${file} contains no geometry`);
       }
-      return children.length === 1
-        ? [{ file, name: '', object: children[0] }]
-        : uniqueNames(children.map((object, i) => ({ file, name: object.name || `Part ${i + 1}`, object })));
+      if (children.length === 1) {
+        return [{ file, name: '', object: children[0] }];
+      }
+      return uniqueNames(children.map((object, i) => ({ file, name: object.name || `Part ${i + 1}`, object })));
     }
     case 'glb':
     case 'gltf': {
@@ -73,11 +74,14 @@ export async function loadCad(file: string, data: ArrayBuffer): Promise<CadPart[
 
 function splitScene(file: string, scene: THREE.Object3D): CadPart[] {
   scene.updateMatrixWorld(true);
+
   // Exporters often wrap everything in a root node; look inside it.
   let level: THREE.Object3D = scene;
   while (level.children.length === 1 && !(level.children[0] instanceof THREE.Mesh)) {
     level = level.children[0];
   }
+
+  // Make each child a part, with its world transform applied.
   const parts = [...level.children].map((child, i) => {
     const world = child.matrixWorld.clone();
     child.removeFromParent();
@@ -95,6 +99,8 @@ function splitScene(file: string, scene: THREE.Object3D): CadPart[] {
 async function loadStep(file: string, data: ArrayBuffer): Promise<CadPart[]> {
   // OpenCascade is several megabytes, so it is only fetched when needed.
   const [{ default: init }, { default: wasm }] = await Promise.all([import('occt-import-js'), import('occt-import-js/dist/occt-import-js.wasm?url')]);
+
+  // Read the file in metres, whatever unit it declares.
   const occt = await init({ locateFile: () => wasm });
   const result = occt.ReadStepFile(new Uint8Array(data), { linearUnit: 'meter' });
   if (!result.success || !result.meshes.length) {
@@ -111,6 +117,7 @@ async function loadStep(file: string, data: ArrayBuffer): Promise<CadPart[]> {
       if (!mesh.attributes.normal) {
         geometry.computeVertexNormals();
       }
+
       const color = mesh.color ? new THREE.Color(...mesh.color).getHex() : undefined;
       return { file, name: mesh.name || `Part ${i + 1}`, object: new THREE.Mesh(geometry, material(color)) };
     }),

@@ -27,8 +27,13 @@ RobotModel example(const char* file) {
 // Kinetic energy (by finite differences of the poses) and potential energy.
 std::pair<double, double> energy(const RobotModel& m, const VecX& q, const VecX& qd) {
   constexpr double e = 1e-6;
-  const Kinematics a = m.forward(q - e * qd), k = m.forward(q), b = m.forward(q + e * qd);
-  double ke = 0, pe = 0;
+
+  // Poses at -e and +e seconds, for finite differences.
+  const Kinematics a = m.forward(q - e * qd);
+  const Kinematics k = m.forward(q);
+  const Kinematics b = m.forward(q + e * qd);
+  double ke = 0;
+  double pe = 0;
   for (size_t i = 0; i < m.stages.size(); ++i) {
     const Stage& s = m.stages[i];
     const Vec3 v = (b.bodies[i + 1] * s.com - a.bodies[i + 1] * s.com) / (2 * e);
@@ -37,6 +42,7 @@ std::pair<double, double> energy(const RobotModel& m, const VecX& q, const VecX&
     ke += 0.5 * s.mass * v.squaredNorm() + 0.5 * w.dot(s.inertia * w);
     pe -= s.mass * m.gravity.dot(k.bodies[i + 1] * s.com);
   }
+
   for (int d = 0; d < m.numDofs(); ++d) {
     if (const auto& mo = m.dofs[d].motor) {
       ke += 0.5 * mo->count * mo->rotor_inertia * std::pow(mo->gearing * qd[d], 2);
@@ -50,6 +56,7 @@ std::pair<double, double> energy(const RobotModel& m, const VecX& q, const VecX&
 TEST(Model, FollowerStageMovesWithLeader) {
   const RobotModel m = example("elevator_arm.json");
   ASSERT_EQ(m.numDofs(), 3);
+
   VecX q(3);
   q << 0.5, 0, 0;
   const Kinematics k = m.forward(q);
@@ -59,7 +66,10 @@ TEST(Model, FollowerStageMovesWithLeader) {
 
 TEST(Model, StaticEffortSupportsGravity) {
   const RobotModel m = example("elevator_arm.json");
-  const VecX q = VecX::Zero(3), zero = VecX::Zero(3);
+  const VecX q = VecX::Zero(3);
+  const VecX zero = VecX::Zero(3);
+
+  // At rest, effort must equal the gravity load.
   VecX effort;
   m.inverseDynamics(m.forward(q), zero, zero, effort);
   constexpr double g = 9.81;
@@ -71,14 +81,20 @@ TEST(Model, StaticEffortSupportsGravity) {
 TEST(Model, ActuatorPowerEqualsRateOfEnergyChange) {
   RobotModel m = example("elevator_arm.json");
   m.dofs[1].motor->rotor_inertia = 1e-4;
+
   // A non-diagonal inertia and skew axis exercise every gyroscopic term.
   m.stages[3].axis = Vec3(0.3, -1, 0.5);
   m.stages[3].inertia << 0.03, 0.004, 0.002, 0.004, 0.02, 0.001, 0.002, 0.001, 0.04;
   m.finalize();
+
   for (int i = 0; i < 100; ++i) {
-    const VecX q = randomConfig(m), qd = randomVec(3, -3, 3), qdd = randomVec(3, -20, 20);
+    const VecX q = randomConfig(m);
+    const VecX qd = randomVec(3, -3, 3);
+    const VecX qdd = randomVec(3, -20, 20);
     VecX effort;
     m.inverseDynamics(m.forward(q), qd, qdd, effort);
+
+    // effort * velocity must equal the rate of change of total energy.
     constexpr double h = 1e-4;
     auto total = [&](double t) {
       const auto [ke, pe] = energy(m, q + t * qd + 0.5 * t * t * qdd, qd + t * qdd);
@@ -92,16 +108,20 @@ TEST(Model, ActuatorPowerEqualsRateOfEnergyChange) {
 TEST(Model, DistanceGradientMatchesFiniteDifference) {
   for (const char* file : {"elevator_arm.json", "six_axis.json"}) {
     const RobotModel m = example(file);
-    int checked = 0, bad = 0;
+    int checked = 0;
+    int bad = 0;
     for (int i = 0; i < 400; ++i) {
       const VecX q = randomConfig(m);
       const Kinematics kin = m.forward(q);
       for (int p = 0; p < static_cast<int>(m.pairs.size()); ++p) {
         const Distance d = m.pairDistance(p, kin);
-        VecX g = VecX::Zero(m.numDofs()), fd = g;
+        VecX g = VecX::Zero(m.numDofs());
+        VecX fd = g;
         m.addDistanceGradient(p, kin, d, 1.0, g);
+
         for (int j = 0; j < m.numDofs(); ++j) {
-          VecX a = q, b = q;
+          VecX a = q;
+          VecX b = q;
           a[j] -= 1e-6;
           b[j] += 1e-6;
           fd[j] = (m.pairDistance(p, m.forward(b)).value - m.pairDistance(p, m.forward(a)).value) / 2e-6;
@@ -110,6 +130,7 @@ TEST(Model, DistanceGradientMatchesFiniteDifference) {
         bad += (g - fd).norm() > 1e-3;
       }
     }
+
     // Distance has kinks (e.g. switching contact face); they must be rare.
     EXPECT_LT(bad, checked / 200) << file << ": " << bad << " of " << checked;
   }
@@ -119,8 +140,12 @@ TEST(Model, PairRateBoundsDistanceChange) {
   for (const char* file : {"elevator_arm.json", "six_axis.json"}) {
     const RobotModel m = example(file);
     for (int i = 0; i < 2000; ++i) {
-      const VecX a = randomConfig(m), b = a + 0.05 * (randomConfig(m) - a);
-      const Kinematics ka = m.forward(a), kb = m.forward(b);
+      const VecX a = randomConfig(m);
+      const VecX b = a + 0.05 * (randomConfig(m) - a);
+      const Kinematics ka = m.forward(a);
+      const Kinematics kb = m.forward(b);
+
+      // No pair may change by more than its rate allows.
       for (int p = 0; p < static_cast<int>(m.pairs.size()); ++p) {
         const double change = std::abs(m.pairDistance(p, kb).value - m.pairDistance(p, ka).value);
         ASSERT_LE(change, m.pairRate(p).dot((b - a).cwiseAbs()) + 1e-7) << m.pairName(p);

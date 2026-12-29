@@ -49,14 +49,33 @@ export interface RobotConfig {
 
 const VISUAL_KEYS = ['mesh', 'part', 'frame', 'units', 'up', 'origin'];
 
-export const bodyConfig = (config: RobotConfig, body: number): Body => (body === 0 ? (config.base ??= {}) : config.stages[body - 1]);
+export function bodyConfig(config: RobotConfig, body: number): Body {
+  if (body > 0) {
+    return config.stages[body - 1];
+  }
+  config.base ??= {};
+  return config.base;
+}
 
 export const bodyCount = (config: RobotConfig) => config.stages.length + 1;
 
-export const ownerName = (config: RobotConfig, owner: number) => (owner === WORLD ? 'world' : owner === 0 ? 'base' : config.stages[owner - 1].name);
+export function ownerName(config: RobotConfig, owner: number) {
+  if (owner === WORLD) {
+    return 'world';
+  }
+  return owner === 0 ? 'base' : config.stages[owner - 1].name;
+}
 
-export const shapeList = (config: RobotConfig, owner: number): ShapeConfig[] =>
-  owner === WORLD ? (config.obstacles ??= []) : (bodyConfig(config, owner).collision ??= []);
+/** The owner's collision shapes, creating the list if there is none. */
+export function shapeList(config: RobotConfig, owner: number): ShapeConfig[] {
+  if (owner === WORLD) {
+    config.obstacles ??= [];
+    return config.obstacles;
+  }
+  const body = bodyConfig(config, owner);
+  body.collision ??= [];
+  return body.collision;
+}
 
 /** The core names unnamed shapes by position. */
 export const shapeName = (shape: ShapeConfig, index: number) => shape.name ?? `shape${index}`;
@@ -76,7 +95,12 @@ export function uniqueShapeName(config: RobotConfig, owner: number, base: string
  */
 export function changeShape(config: RobotConfig, owner: number, index: number, next: { owner: number; shape: ShapeConfig } | null) {
   const list = shapeList(config, owner);
-  list.forEach((s, i) => (s.name = shapeName(s, i))); // removing one must not rename the others
+
+  // Name every shape first: removing one must not rename the others.
+  list.forEach((s, i) => {
+    s.name = shapeName(s, i);
+  });
+
   const before = `${ownerName(config, owner)}/${list[index].name}`;
   let after: string | null = null;
   if (next?.owner === owner) {
@@ -95,21 +119,33 @@ export function changeShape(config: RobotConfig, owner: number, index: number, n
   if (!rules) {
     return next?.shape.name;
   }
+
   // A rule is dropped when it no longer matches a shape, or pairs a body with itself.
   const emptied = shapeList(config, owner).length ? null : ownerName(config, owner);
-  const rename = (name: string) => (name === before ? after : name === emptied ? null : name);
+  const rename = (name: string) => {
+    if (name === before) {
+      return after;
+    }
+    return name === emptied ? null : name;
+  };
   const body = (name: string) => name.split('/')[0].replace(/^world$/, 'base'); // both are fixed
   const keep = (a: string | null, b: string | null) => a !== null && b !== null && body(a) !== body(b);
+
   if (rules.ignore) {
     rules.ignore = rules.ignore.flatMap(([a, b]): [string, string][] => {
-      const [x, y] = [rename(a), rename(b)];
-      return x === a && y === b ? [[a, b]] : keep(x, y) ? [[x!, y!]] : [];
+      const newA = rename(a);
+      const newB = rename(b);
+      const unchanged = newA === a && newB === b;
+      return unchanged || keep(newA, newB) ? [[newA!, newB!]] : [];
     });
   }
+
   if (rules.pairs) {
     rules.pairs = rules.pairs.flatMap((p) => {
-      const [a, b] = [rename(p.a), rename(p.b)];
-      return a === p.a && b === p.b ? [p] : keep(a, b) ? [{ ...p, a: a!, b: b! }] : [];
+      const newA = rename(p.a);
+      const newB = rename(p.b);
+      const unchanged = newA === p.a && newB === p.b;
+      return unchanged || keep(newA, newB) ? [{ ...p, a: newA!, b: newB! }] : [];
     });
   }
   return next?.shape.name;
@@ -128,11 +164,13 @@ export function checkVisuals(config: RobotConfig) {
       if (typeof v.mesh !== 'string') {
         throw new Error(`${at}.mesh: expected a file name`);
       }
+
       for (const key of Object.keys(v)) {
         if (!VISUAL_KEYS.includes(key)) {
           throw new Error(`${at}.${key}: unknown field`);
         }
       }
+
       const oneOf = (key: 'frame' | 'units' | 'up', allowed: string[]) => {
         if (v[key] !== undefined && !allowed.includes(v[key]!)) {
           throw new Error(`${at}.${key}: expected ${allowed.join(' or ')}`);

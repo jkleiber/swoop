@@ -8,6 +8,7 @@ export interface Robot {
   name: string; // file name
   load(): Promise<string>;
   cad(): Promise<File[]>;
+
   /** Replaces `base`; returns the file's text instead if it is no longer that. */
   save?(base: string, text: string): Promise<string | null>;
 }
@@ -45,9 +46,13 @@ export async function listRobots(): Promise<{ folder: string; robots: Robot[] }>
             }
             return (await r.json()).text;
           },
-          cad: () => Promise.all(cad.map((f) => download(f, `robots/cad/${encodeURIComponent(name.slice(0, -5))}/${encodeURIComponent(f)}`))),
+          cad: () => {
+            const cadFolder = `robots/cad/${encodeURIComponent(name.slice(0, -5))}`;
+            return Promise.all(cad.map((f) => download(f, `${cadFolder}/${encodeURIComponent(f)}`)));
+          },
           save: async (base, text) => {
-            const r = await fetch(url, { method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ base, text }) }).catch(() => {
+            const request = { method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ base, text }) };
+            const r = await fetch(url, request).catch(() => {
               throw new Error('the server is not responding');
             });
             const reply = await r.json().catch(() => ({}));

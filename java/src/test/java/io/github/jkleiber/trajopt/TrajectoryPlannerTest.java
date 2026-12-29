@@ -70,6 +70,7 @@ class TrajectoryPlannerTest {
   @Test
   void replansWhileMoving() {
     try (TrajectoryPlanner planner = new TrajectoryPlanner(twoStage().build())) {
+      // Plan a move, then replan to a new goal from its state at 0.2 s.
       Trajectory first =
           planner
               .plan(PlanRequest.of(JointState.atRest(0.0, 0.0), 0.8, 2.0))
@@ -78,6 +79,7 @@ class TrajectoryPlannerTest {
       JointState now = first.sample(0.2);
       PlanResult next = planner.plan(PlanRequest.of(now, 0.5, -0.5));
       assertTrue(next.isSuccess(), next.message());
+
       JointState start = next.trajectory().orElseThrow().sample(0);
       assertArrayEquals(now.position(), start.position(), 1e-9);
       assertArrayEquals(now.velocity(), start.velocity(), 1e-9);
@@ -94,11 +96,14 @@ class TrajectoryPlannerTest {
 
   @Test
   void changingConstraintsChangesThePlan() {
+    // The same arm, with and without a slow wrist added.
     ArmConfig fast = twoStage().build();
     ArmConfig weak =
         twoStage()
             .stage(Stage.rotational("wrist", 0, 1, 0).origin(0.6, 0, 0).limits(-1, 1, 0.5, 2))
             .build();
+
+    // The arm with the slow wrist must take longer.
     try (TrajectoryPlanner a = new TrajectoryPlanner(fast);
         TrajectoryPlanner b = new TrajectoryPlanner(weak)) {
       double quick =
@@ -120,6 +125,7 @@ class TrajectoryPlannerTest {
       List<TrajectoryPlanner.Contact> hits = planner.contacts(0, -1.4, 0);
       assertFalse(hits.isEmpty());
       assertTrue(hits.get(0).distance() < 0);
+
       PlanResult r = planner.plan(PlanRequest.of(JointState.atRest(0.3, 1.0, 0), 0, -1.4, 0));
       assertEquals(PlanResult.Status.GOAL_IN_COLLISION, r.status());
       assertTrue(r.trajectory().isEmpty());
@@ -128,6 +134,7 @@ class TrajectoryPlannerTest {
 
   @Test
   void reportsErrorsAsExceptions() {
+    // A mistake in the configuration names the field.
     var bad =
         assertThrows(
             IllegalArgumentException.class,
@@ -139,6 +146,7 @@ class TrajectoryPlannerTest {
     assertEquals(
         PlanResult.Status.INVALID_REQUEST,
         planner.plan(PlanRequest.of(JointState.atRest(0.0), 1)).status());
+
     planner.close();
     planner.close();
     assertThrows(
@@ -165,6 +173,8 @@ class TrajectoryPlannerTest {
                   }
                 }));
       }
+
+      // Close during the plans. Each must succeed or throw IllegalStateException.
       CompletableFuture<PlanResult> async =
           planner.planAsync(PlanRequest.of(JointState.atRest(0.0, 0.0), 0.4, 0.4));
       assertTrue(async.get(10, TimeUnit.SECONDS).isSuccess());

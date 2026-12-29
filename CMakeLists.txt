@@ -14,7 +14,13 @@ if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
 endif()
 
 option(SWOOP_BUILD_TESTS "Build the C++ tests and benchmark" ${PROJECT_IS_TOP_LEVEL})
+option(SWOOP_REQUIRE_LINT "Fail if a tool for the C++ format and naming checks is missing" OFF)
 option(SWOOP_BUILD_JNI "Build the JNI library for the Java package" OFF)
+
+# Java users may not have Microsoft's C++ runtime, so build it into the library.
+if(SWOOP_BUILD_JNI)
+  set(CMAKE_MSVC_RUNTIME_LIBRARY MultiThreaded)
+endif()
 
 # Header-only dependencies are pinned and fetched so every target (desktop,
 # WebAssembly, embedded cross builds) compiles exactly the same code.
@@ -72,6 +78,11 @@ if(SWOOP_BUILD_TESTS AND NOT EMSCRIPTEN)
   include(GoogleTest)
   gtest_discover_tests(swoop_tests)
 
+  # Without a tool, its checks are left out of ctest. Pull requests must not pass that way.
+  set(_missing_tool WARNING)
+  if(SWOOP_REQUIRE_LINT)
+    set(_missing_tool FATAL_ERROR)
+  endif()
   include(cmake/ide.cmake)
   include(cmake/lint.cmake)
 

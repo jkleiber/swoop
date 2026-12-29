@@ -1,0 +1,185 @@
+name: Checks
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_call: # release.yml publishes the jar of a run that passed
+
+permissions:
+  contents: read
+
+# A new push to a pull request replaces the run of the one before.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  quality:
+    name: Code quality
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: 17
+          cache: gradle
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: visualizer/package-lock.json
+
+      # clang-tidy needs the headers of the JDK and Emscripten to read bindings/.
+      - run: ./scripts/setup-clang-tools.sh
+      - run: ./scripts/setup-emsdk.sh
+      - run: cmake -S . -B build -DSWOOP_REQUIRE_LINT=ON
+      - name: C++ format and tidy
+        run: ctest --test-dir build -L lint --no-tests=error --output-on-failure --parallel 4
+
+      # Later checks still run after a failure, so that one push shows every problem.
+      - name: Java style
+        if: ${{ !cancelled() }}
+        working-directory: java
+        run: ./gradlew checkstyleMain checkstyleTest
+      - name: TypeScript and JavaScript style
+        if: ${{ !cancelled() }}
+        working-directory: visualizer
+        run: npm ci && npm run lint
+
+  cpp:
+    name: C++ tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: cmake -S . -B build
+      - run: cmake --build build --parallel 4
+      - run: ctest --test-dir build -LE lint --no-tests=error --output-on-failure --parallel 4
+
+  # Builds the native library on each platform and runs the Java tests with it.
+  java:
+    name: Java tests (${{ matrix.platform }})
+    strategy:
+      fail-fast: false
+      matrix:
+        # A Linux library needs at least the glibc it was built with, so those use the oldest Ubuntu.
+        include:
+          - { platform: linux-x86_64, runner: ubuntu-22.04 }
+          - { platform: linux-arm64, runner: ubuntu-22.04-arm }
+          - { platform: windows-x86_64, runner: windows-2025 }
+          - { platform: macos-x86_64, runner: macos-15-intel }
+          - { platform: macos-arm64, runner: macos-15 }
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    env:
+      MACOSX_DEPLOYMENT_TARGET: '13.3' # else the library needs the runner's own macOS version
+    defaults:
+      run:
+        shell: bash
+        working-directory: java
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: 17
+          cache: gradle
+      - run: ./gradlew build
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: native-${{ matrix.platform }}
+          path: java/build/native/native/${{ matrix.platform }}/
+          if-no-files-found: error
+
+  jar:
+    name: Java package
+    needs: java
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: java
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: 17
+          cache: gradle
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: native-*
+          path: downloads
+      - name: Move the libraries to where Gradle looks for them
+        run: |
+          mkdir -p native
+          for folder in ../downloads/native-*; do
+            mv "$folder" "native/${folder##*/native-}"
+          done
+      - run: ./gradlew build
+      - name: The jar covers every platform
+        run: |
+          for library in linux-x86_64/libswoop_jni.so linux-arm64/libswoop_jni.so windows-x86_64/swoop_jni.dll \
+              macos-x86_64/libswoop_jni.dylib macos-arm64/libswoop_jni.dylib; do
+            unzip -l build/libs/swoop-java-*[0-9].jar "native/$library"
+          done
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: java-package
+          path: java/build/libs/*.jar
+          if-no-files-found: error
+
+  visualizer:
+    name: Visualizer tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: visualizer/package-lock.json
+      - run: ./scripts/setup-emsdk.sh
+      - run: npm ci
+        working-directory: visualizer
+      - run: npm run wasm
+        working-directory: visualizer
+      - run: npm run build
+        working-directory: visualizer
+      - run: npm run test:setup
+        working-directory: visualizer
+      - name: Let Chrome use its sandbox, which Ubuntu 24.04 blocks
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      - run: npm test
+        working-directory: visualizer
+
+  # The one check that merging requires. A new job only has to be added to `needs`.
+  all:
+    name: All checks
+    if: always() # a skipped check would count as passed
+    needs: [quality, cpp, java, jar, visualizer]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Every job passed
+        env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          echo "$RESULTS"
+          for result in $RESULTS; do
+            [ "$result" = success ]
+          done

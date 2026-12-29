@@ -72,9 +72,13 @@ cd java
 ./gradlew publishToMavenLocal   # io.github.jkleiber:swoop-java:0.1.0
 ```
 
-`JAVA_HOME` must be a JDK from 17 to 23. The build also needs CMake and a C++ compiler, as above.
+[Releases](https://github.com/jkleiber/swoop/releases) have a jar for Linux, Windows and macOS, on x86-64 and ARM64
+(Windows: x86-64 only). To publish one, set the version in `java/build.gradle` and `CMakeLists.txt`, then push a
+matching tag such as `v0.1.0`.
 
-The jar also covers 64-bit ARM Linux, such as the FRC Systemcore, if the build finds a compiler for it.
+To build it yourself, `JAVA_HOME` must be a JDK from 17 to 23. The build also needs CMake and a C++ compiler, as above.
+
+The jar you build also covers 64-bit ARM Linux, such as the FRC Systemcore, if the build finds a compiler for it.
 On Linux and macOS it warns if not. Either of these will do:
 
 - WPILib's Systemcore compiler, in `~/wpilib/<year>/systemcore` or on the `PATH`. Its

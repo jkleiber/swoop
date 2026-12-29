@@ -106,7 +106,6 @@ final class Native {
         switch (arch) {
           case "amd64", "x86_64" -> "x86_64";
           case "aarch64", "arm64" -> "arm64";
-          case "arm", "arm32" -> "arm32";
           default -> arch;
         };
     return osName + "-" + archName;

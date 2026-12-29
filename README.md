@@ -39,12 +39,15 @@ its range.
 
 ```sh
 cd java
-./gradlew build                 # native library for this machine
-./gradlew build -Proborio       # also the roboRIO, using WPILib's compiler
+./gradlew build                 # includes the native library for this machine
 ./gradlew publishToMavenLocal   # io.github.jkleiber:trajopt-java:0.1.0
 ```
 
 `JAVA_HOME` must be a JDK 17 or newer.
+
+The jar runs on the kind of machine that built it. For another one, such as an ARM robot controller
+when building on an x86 computer, build there and copy its `libtrajopt_jni.so` into
+`java/native/linux-arm64/` here before building; the jar then holds both.
 
 ```java
 var planner = new TrajectoryPlanner(ArmConfig.fromFile(Path.of("arm.json")));  // once, at startup

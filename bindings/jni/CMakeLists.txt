@@ -10,8 +10,6 @@ get_filename_component(_jni_md_dir "${_jni_md}" DIRECTORY)
 target_include_directories(trajopt_jni SYSTEM PRIVATE ${TRAJOPT_JAVA_HOME}/include ${_jni_md_dir})
 set_target_properties(trajopt_jni PROPERTIES CXX_VISIBILITY_PRESET hidden)
 if(UNIX AND NOT APPLE)
-  target_link_options(trajopt_jni PRIVATE -Wl,--exclude-libs,ALL -Wl,--no-undefined -s)
-  if(NOT CMAKE_CROSSCOMPILING)  # the roboRIO toolchain has no static runtime
-    target_link_options(trajopt_jni PRIVATE -static-libstdc++ -static-libgcc)
-  endif()
+  target_link_options(trajopt_jni PRIVATE -Wl,--exclude-libs,ALL -Wl,--no-undefined -s
+    -static-libstdc++ -static-libgcc)
 endif()

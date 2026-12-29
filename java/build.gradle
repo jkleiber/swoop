@@ -1,6 +1,7 @@
 plugins {
     id 'java-library'
     id 'maven-publish'
+    id 'checkstyle'
 }
 
 group = 'io.github.jkleiber'
@@ -59,7 +60,9 @@ platforms.each { platform, extraArgs ->
         def stamp = new File(buildDir, 'configured-with.txt')
         def wanted = extraArgs.join('\n')
         doFirst {
-            if (buildDir.exists() && (!stamp.exists() || stamp.text != wanted)) buildDir.deleteDir()
+            if (buildDir.exists() && (!stamp.exists() || stamp.text != wanted)) {
+                buildDir.deleteDir()
+            }
             buildDir.mkdirs()
             stamp.text = wanted
         }
@@ -92,6 +95,11 @@ processResources {
 }
 sourcesJar { exclude 'native/**' }
 sourcesJar.dependsOn 'copyNative'
+
+checkstyle {
+    toolVersion = '10.21.4'
+    maxWarnings = 0
+}
 
 test {
     useJUnitPlatform()

@@ -6,7 +6,9 @@ namespace trajopt {
 
 State Trajectory::sample(double time) const {
   State s;
-  if (empty()) return s;
+  if (empty()) {
+    return s;
+  }
   const double u = dt_ > 0 ? std::clamp(time / dt_, 0.0, static_cast<double>(segments())) : 0.0;
   const int i = std::min(static_cast<int>(u), segments() - 1);
   const double t = u - i, r = 1 - t;
@@ -24,12 +26,18 @@ State Trajectory::sample(double time) const {
 
 const char* toString(PlanStatus s) {
   switch (s) {
-    case PlanStatus::Success: return "success";
-    case PlanStatus::InvalidRequest: return "invalid request";
-    case PlanStatus::StartInCollision: return "start in collision";
-    case PlanStatus::GoalInCollision: return "goal in collision";
-    case PlanStatus::NoSolution: return "no solution";
-    case PlanStatus::Timeout: return "timeout";
+    case PlanStatus::Success:
+      return "success";
+    case PlanStatus::InvalidRequest:
+      return "invalid request";
+    case PlanStatus::StartInCollision:
+      return "start in collision";
+    case PlanStatus::GoalInCollision:
+      return "goal in collision";
+    case PlanStatus::NoSolution:
+      return "no solution";
+    case PlanStatus::Timeout:
+      return "timeout";
   }
   return "unknown";
 }

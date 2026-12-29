@@ -24,7 +24,10 @@ const boxText = '{ "name": "bar", "type": "box", "size": [0.1, 0.2, 0.3], "origi
 test('no change leaves the text alone', () => assert.equal(patchJson(arm, parse(arm)), arm));
 
 test('a changed number touches one line', () => {
-  const [removed, added] = diff(arm, edit(arm, (c) => (c.base.collision[0].size[1] = 0.5)));
+  const [removed, added] = diff(
+    arm,
+    edit(arm, (c) => (c.base.collision[0].size[1] = 0.5)),
+  );
   assert.equal(removed.length, 1);
   assert.deepEqual(added, [removed[0].replace('[0.70, 0.70,', '[0.70, 0.5,')]);
 });
@@ -33,21 +36,36 @@ test('adding and then removing a shape restores the file', () => {
   const added = edit(arm, (c) => c.base.collision.push(box));
   assert.deepEqual(diff(arm, added)[1].at(-1), `      ${boxText}`);
   assert.equal(diff(arm, added)[1].length, 2); // and a comma on the line before
-  assert.equal(edit(added, (c) => c.base.collision.pop()), arm);
+  assert.equal(
+    edit(added, (c) => c.base.collision.pop()),
+    arm,
+  );
 });
 
 test('one-line lists stay on one line', () => {
   const added = edit(arm, (c) => c.collision.ignore.push(['a', 'b']));
   assert.match(added, /"ignore": \[\["base", "elevator"\], \["a", "b"\]\],/);
-  assert.equal(edit(added, (c) => c.collision.ignore.pop()), arm);
-  assert.match(edit(added, (c) => c.collision.ignore.shift()), /"ignore": \[\["a", "b"\]\],/);
-  assert.match(edit(arm, (c) => c.collision.ignore.pop()), /"ignore": \[\],/);
+  assert.equal(
+    edit(added, (c) => c.collision.ignore.pop()),
+    arm,
+  );
+  assert.match(
+    edit(added, (c) => c.collision.ignore.shift()),
+    /"ignore": \[\["a", "b"\]\],/,
+  );
+  assert.match(
+    edit(arm, (c) => c.collision.ignore.pop()),
+    /"ignore": \[\],/,
+  );
 });
 
 test('comments stay with what they describe', () => {
   const added = edit(arm, (c) => c.collision.pairs.push({ a: 'x', b: 'y' }));
   assert.match(added, /"margin": 0\.003 \},  \/\/ close by design at the joint\n {6}\{ "a": "x", "b": "y" \}\n/);
-  assert.match(edit(arm, (c) => c.stages[3].collision.shift()), /\/\/ Two boxes/);
+  assert.match(
+    edit(arm, (c) => c.stages[3].collision.shift()),
+    /\/\/ Two boxes/,
+  );
 });
 
 test('empty lists made along the way are not written', () => assert.equal(patchJson(arm, { ...parse(arm), extra: [], more: {} }), arm));
@@ -63,15 +81,26 @@ test('random edits always give the right content', () => {
         const list = (bodies[random(bodies.length)].collision ??= [structuredClone(box)]);
         const k = random(list.length + 1);
         const action = random(4);
-        if (action === 0 || !list.length) list.push({ ...structuredClone(box), name: `n${i}` });
-        else if (action === 1) list.splice(k, 1);
-        else if (action === 2) Object.assign(list[k % list.length], { name: `m${i}`, radius: i / 8 });
-        else delete list[k % list.length].radius;
-        if (random(3) === 0) c.collision.ignore.splice(random(3), random(3), ['p', `q${i}`]);
+        if (action === 0 || !list.length) {
+          list.push({ ...structuredClone(box), name: `n${i}` });
+        } else if (action === 1) {
+          list.splice(k, 1);
+        } else if (action === 2) {
+          Object.assign(list[k % list.length], { name: `m${i}`, radius: i / 8 });
+        } else {
+          delete list[k % list.length].radius;
+        }
+        if (random(3) === 0) {
+          c.collision.ignore.splice(random(3), random(3), ['p', `q${i}`]);
+        }
       });
     }
     // Comments survive only if the layout was never thrown away.
-    if (source === arm) assert.match(text, /\/\/ Two-stage cascade elevator/);
-    if (source.includes('\r\n')) assert(!/[^\r]\n/.test(text));
+    if (source === arm) {
+      assert.match(text, /\/\/ Two-stage cascade elevator/);
+    }
+    if (source.includes('\r\n')) {
+      assert(!/[^\r]\n/.test(text));
+    }
   }
 });

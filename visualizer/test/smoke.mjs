@@ -10,8 +10,7 @@ import puppeteer from 'puppeteer-core';
 import { preview } from 'vite';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
-const chrome =
-  process.env.CHROME ?? globSync('../.tools/browser/chrome-headless-shell/*/*/chrome-headless-shell', { cwd: root }).map((p) => root + p)[0];
+const chrome = process.env.CHROME ?? globSync('../.tools/browser/chrome-headless-shell/*/*/chrome-headless-shell', { cwd: root }).map((p) => root + p)[0];
 assert(chrome, 'No browser: run "npm run test:setup" or set CHROME');
 
 // Edits are saved to disk, so work on a copy of the examples.
@@ -47,23 +46,36 @@ try {
   const config = () => page.$eval('#config', (e) => readConfig(e.value));
   const errorText = () => page.$eval('#error', (e) => (e.hidden ? '' : e.textContent));
   const setSlider = (selector, value) =>
-    page.$eval(selector, (e, v) => { e.value = v; e.dispatchEvent(new Event('input')); }, String(value));
+    page.$eval(
+      selector,
+      (e, v) => {
+        e.value = v;
+        e.dispatchEvent(new Event('input'));
+      },
+      String(value),
+    );
   const goal = async (...q) => {
-    for (const [i, v] of q.entries()) await setSlider(`#joints .slider:nth-child(${i + 1}) input`, v);
+    for (const [i, v] of q.entries()) {
+      await setSlider(`#joints .slider:nth-child(${i + 1}) input`, v);
+    }
   };
   const drop = (files) =>
-    page.evaluate(async (list) => {
-      const data = new DataTransfer();
-      for (const f of list) data.items.add(new File([Uint8Array.from(atob(f.data), (c) => c.charCodeAt(0))], f.name));
-      dispatchEvent(new DragEvent('drop', { dataTransfer: data, bubbles: true, cancelable: true }));
-    }, files.map((f) => ({ name: f.name, data: Buffer.from(f.data).toString('base64') })));
+    page.evaluate(
+      async (list) => {
+        const data = new DataTransfer();
+        for (const f of list) {
+          data.items.add(new File([Uint8Array.from(atob(f.data), (c) => c.charCodeAt(0))], f.name));
+        }
+        dispatchEvent(new DragEvent('drop', { dataTransfer: data, bubbles: true, cancelable: true }));
+      },
+      files.map((f) => ({ name: f.name, data: Buffer.from(f.data).toString('base64') })),
+    );
   const partRow = (name) => `xpath/.//div[contains(concat(" ", @class, " "), " part ")][button[@class="card-name" and text()="${name}"]]`;
   const choose = async (part, label, value) => {
     const row = await page.waitForSelector(partRow(part));
     await (await row.$(`select[aria-label="${label}"]`)).select(value);
   };
-  const near = (actual, expected, what) =>
-    actual.forEach((x, i) => assert(Math.abs(x - expected[i]) < 2e-4, `${what}: got ${actual}, expected ${expected}`));
+  const near = (actual, expected, what) => actual.forEach((x, i) => assert(Math.abs(x - expected[i]) < 2e-4, `${what}: got ${actual}, expected ${expected}`));
 
   await page.goto(server.resolvedUrls.local[0]);
   await page.waitForSelector('body[data-ready]', { timeout: 20000 });
@@ -80,9 +92,16 @@ try {
       const context = new OffscreenCanvas(image.width, image.height).getContext('2d');
       context.drawImage(image, 0, 0);
       const { data: p } = context.getImageData(0, 0, image.width, image.height);
-      let count = 0, x = 0, y = 0;
-      for (let i = 0; i < p.length; i += 4)
-        if (p[i + 1] - p[i] > 90 && p[i + 2] - p[i] > 90) count++, x += (i / 4) % image.width, y += Math.floor(i / 4 / image.width);
+      let count = 0,
+        x = 0,
+        y = 0;
+      for (let i = 0; i < p.length; i += 4) {
+        if (p[i + 1] - p[i] > 90 && p[i + 2] - p[i] > 90) {
+          count++;
+          x += (i / 4) % image.width;
+          y += Math.floor(i / 4 / image.width);
+        }
+      }
       return { count, x: x / count, y: y / count };
     }, png);
   };
@@ -100,10 +119,17 @@ try {
   await names.at(-1).click();
   assert((await highlighted()).count < 50, 'clicking again clears it');
   // Editing a part selects it, and the selection outlives the rebuilt panel.
-  await page.$eval('.part input', (e) => { e.focus(); e.value = '5'; e.dispatchEvent(new Event('change')); });
+  await page.$eval('.part input', (e) => {
+    e.focus();
+    e.value = '5';
+    e.dispatchEvent(new Event('change'));
+  });
   assert.equal(await page.$$eval('.part', (l) => l.findIndex((e) => e.classList.contains('selected'))), 0);
   assert((await highlighted()).count > 300, 'still highlighted after an edit');
-  await page.$eval('.part input', (e) => { e.value = '0'; e.dispatchEvent(new Event('change')); });
+  await page.$eval('.part input', (e) => {
+    e.value = '0';
+    e.dispatchEvent(new Event('change'));
+  });
   await page.click('.part .card-name');
 
   // Edits are saved to the robot's own file, changing nothing else in it.
@@ -119,7 +145,13 @@ try {
   await page.click('#blank-box');
   await status('^Saved to');
   const lines = original.split('\n');
-  assert.deepEqual(disk().split('\n').filter((l) => !lines.includes(l)).length, 2, 'the new box, and a comma on the line before');
+  assert.deepEqual(
+    disk()
+      .split('\n')
+      .filter((l) => !lines.includes(l)).length,
+    2,
+    'the new box, and a comma on the line before',
+  );
   assert.match(disk(), /\/\/ Two-stage cascade elevator/, 'comments are kept');
   await page.reload();
   await page.waitForSelector('body[data-ready]');
@@ -148,9 +180,13 @@ try {
   // Every section collapses, and stays that way after a reload.
   const sections = () => page.$$eval('.section', (l) => l.map((e) => e.open));
   assert.deepEqual(await sections(), [true, true, true, true, true, true, false]);
-  for (const s of await page.$$('.section[open] > summary')) await s.click();
+  for (const s of await page.$$('.section[open] > summary')) {
+    await s.click();
+  }
   assert.deepEqual(await sections(), Array(7).fill(false));
   await shot('1-collapsed');
+  // Browsers report the change a moment later.
+  await page.waitForFunction(() => Object.entries(localStorage).filter(([k, v]) => k.startsWith('section:') && v === 'closed').length >= 6);
   await page.reload();
   await page.waitForSelector('body[data-ready]');
   assert.deepEqual(await sections(), Array(7).fill(false));
@@ -159,7 +195,11 @@ try {
   assert.deepEqual(await sections(), [false, false, false, false, true, false, false]);
   await page.click('.shape.selected .remove');
   await status('^Saved to');
-  for (const [i, s] of (await page.$$('.section > summary')).entries()) if (i !== 4 && i !== 6) await s.click();
+  for (const [i, s] of (await page.$$('.section > summary')).entries()) {
+    if (i !== 4 && i !== 6) {
+      await s.click();
+    }
+  }
   assert.deepEqual(await sections(), [true, true, true, true, true, true, false]);
 
   // Joint limits are edited in degrees and stored in radians.
@@ -204,7 +244,9 @@ try {
 
   // No box is too narrow for its number, even three decimals of a large one.
   await setSlider('[aria-label="shoulder goal slider"]', -2.0943951);
-  const clipped = await page.$$eval('#limits input, #joints input[type=number], .shape.selected input', (l) => l.filter((e) => e.scrollWidth > e.clientWidth).map((e) => `${e.ariaLabel} ${e.value}`));
+  const clipped = await page.$$eval('#limits input, #joints input[type=number], .shape.selected input', (l) =>
+    l.filter((e) => e.scrollWidth > e.clientWidth).map((e) => `${e.ariaLabel} ${e.value}`),
+  );
   assert.deepEqual(clipped, []);
 
   // An impossible range is refused and the old value comes back.
@@ -212,7 +254,14 @@ try {
   await page.waitForFunction(() => !document.getElementById('error').hidden);
   assert.equal(await shown('shoulder min'), -126);
   assert.equal((await stored()).position[0], -2.199115);
-  await page.$eval('#config', (e, v) => { e.value = v; document.getElementById('apply').click(); }, unlimited);
+  await page.$eval(
+    '#config',
+    (e, v) => {
+      e.value = v;
+      document.getElementById('apply').click();
+    },
+    unlimited,
+  );
   await status('^Saved to');
   await page.reload(); // back to the starting pose
   await page.waitForSelector('body[data-ready]');
@@ -220,13 +269,27 @@ try {
   // A mistake is never saved, and other web sites cannot write.
   const beforeMistake = disk();
   const valid = await page.$eval('#config', (e) => e.value);
-  await page.$eval('#config', (e) => { e.value = e.value.replace('"axis"', '"axes"'); document.getElementById('apply').click(); });
+  await page.$eval('#config', (e) => {
+    e.value = e.value.replace('"axis"', '"axes"');
+    document.getElementById('apply').click();
+  });
   assert.match(await errorText(), /axes: unknown field/);
   assert.equal(disk(), beforeMistake);
-  await page.$eval('#config', (e, v) => { e.value = v; document.getElementById('apply').click(); }, valid);
+  await page.$eval(
+    '#config',
+    (e, v) => {
+      e.value = v;
+      document.getElementById('apply').click();
+    },
+    valid,
+  );
   const url = `${server.resolvedUrls.local[0]}robots/`;
   const put = (name, origin, text) =>
-    fetch(url + name, { method: 'PUT', headers: { 'content-type': 'application/json', ...(origin && { origin }) }, body: JSON.stringify({ base: beforeMistake, text }) }).then((r) => r.status);
+    fetch(url + name, {
+      method: 'PUT',
+      headers: { 'content-type': 'application/json', ...(origin && { origin }) },
+      body: JSON.stringify({ base: beforeMistake, text }),
+    }).then((r) => r.status);
   assert.equal(await put('elevator_arm.json', 'http://elsewhere.example', beforeMistake), 403);
   assert.equal(await put('elevator_arm.json', null, beforeMistake), 403);
   assert.equal(await put('elevator_arm.json', new URL(url).origin, '{ nope'), 400);
@@ -242,7 +305,10 @@ try {
   await page.click('#blank-box');
   assert.match(await errorText(), /Correct the configuration first/);
   assert.equal(readFileSync(`${folder}/six_axis.json`, 'utf8'), broken);
-  await page.$eval('#config', (e) => { e.value = e.value.replace('"stagez"', '"stages"'); document.getElementById('apply').click(); });
+  await page.$eval('#config', (e) => {
+    e.value = e.value.replace('"stagez"', '"stages"');
+    document.getElementById('apply').click();
+  });
   await status('^Saved to .*/six_axis\\.json');
   assert.match(readFileSync(`${folder}/six_axis.json`, 'utf8'), /"stages"/);
   await page.select('#example', 'elevator_arm.json');
@@ -252,35 +318,58 @@ try {
   await goal(0.6, 1.2, -0.8);
   await page.click('#plan');
   assert.match(await text('#status'), /s move, planned in \d+ ms/);
-  await page.waitForFunction(() => { const t = document.getElementById('time'); return Number(t.value) >= Number(t.max) - 1e-9; });
+  await page.waitForFunction(() => {
+    const t = document.getElementById('time');
+    return Number(t.value) >= Number(t.max) - 1e-9;
+  });
   assert.match(await text('#contacts'), /Clear/);
   await shot('2-moved');
 
   // Retargeting mid-move carries the speed over, and a refused goal does not
   // interrupt the move. One evaluate each, so the animation cannot run between.
-  const retarget = (time, ...q) => page.evaluate((time, q) => {
-    const byId = (id) => document.getElementById(id);
-    const set = (e, v) => { e.value = v; e.dispatchEvent(new Event('input')); };
-    const read = () => [...document.querySelectorAll('#velocities input')].map((e) => Number(e.value));
-    if (time !== null) set(byId('time'), time * Number(byId('time').max));
-    const before = read();
-    document.querySelectorAll('#joints input[type=range]').forEach((e, i) => set(e, q[i]));
-    byId('plan').click();
-    const status = byId('status').textContent;
-    if (time !== null) set(byId('time'), 0);
-    return { before, after: read(), status };
-  }, time, q);
+  const retarget = (time, ...q) =>
+    page.evaluate(
+      (time, q) => {
+        const byId = (id) => document.getElementById(id);
+        const set = (e, v) => {
+          e.value = v;
+          e.dispatchEvent(new Event('input'));
+        };
+        const read = () => [...document.querySelectorAll('#velocities input')].map((e) => Number(e.value));
+        if (time !== null) {
+          set(byId('time'), time * Number(byId('time').max));
+        }
+        const before = read();
+        document.querySelectorAll('#joints input[type=range]').forEach((e, i) => set(e, q[i]));
+        byId('plan').click();
+        const status = byId('status').textContent;
+        if (time !== null) {
+          set(byId('time'), 0);
+        }
+        return { before, after: read(), status };
+      },
+      time,
+      q,
+    );
   const moved = await retarget(0.4, 0.2, 0.3, 0.5);
   assert.match(moved.status, /s move, planned in/);
-  assert(moved.before.some((v) => Math.abs(v) > 0.1), 'arm is moving when retargeted');
+  assert(
+    moved.before.some((v) => Math.abs(v) > 0.1),
+    'arm is moving when retargeted',
+  );
   near(moved.after, moved.before, 'velocity across a replan');
   await page.click('#play');
   assert.match((await retarget(null, 0, -1.4, 0)).status, /No feasible trajectory/);
   assert.match(await text('#infeasible'), /collide at the goal\. Finishing the previous move/);
-  await page.waitForFunction(() => { const t = document.getElementById('time'); return Number(t.value) >= Number(t.max) - 1e-9; });
+  await page.waitForFunction(() => {
+    const t = document.getElementById('time');
+    return Number(t.value) >= Number(t.max) - 1e-9;
+  });
 
   // A start velocity set by hand is used too.
-  await page.$eval('#start', (e) => { e.open = true; });
+  await page.$eval('#start', (e) => {
+    e.open = true;
+  });
   await setSlider('#velocities .slider:nth-child(2) input', -0.5);
   await goal(0.6, 1.2, -0.8);
   await page.click('#plan');
@@ -304,10 +393,13 @@ try {
   assert.match(await text('#contacts'), /At the goal: .*shoulder\/tube/);
   await page.click('#plan');
   assert.match(await text('#status'), /No feasible trajectory/);
-  assert(await page.$eval('#infeasible', (e) => {
-    const r = e.getBoundingClientRect();
-    return e.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2));
-  }), 'the refusal is on screen');
+  assert(
+    await page.$eval('#infeasible', (e) => {
+      const r = e.getBoundingClientRect();
+      return e.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2));
+    }),
+    'the refusal is on screen',
+  );
   assert.match(await text('#infeasible'), /collide at the goal\. The arm has not moved/);
   await shot('3-collision');
   await goal(0.1, 1, 0);
@@ -347,7 +439,10 @@ try {
   await page.$eval('#config', (e) => {
     const c = readConfig(e.value);
     c.collision.default = 'all';
-    c.collision.ignore = [['base', 'elevator'], ['base/chassis', 'shoulder/tube']];
+    c.collision.ignore = [
+      ['base', 'elevator'],
+      ['base/chassis', 'shoulder/tube'],
+    ];
     e.value = JSON.stringify(c);
     document.getElementById('apply').click();
   });
@@ -425,8 +520,13 @@ try {
   await page.mouse.move(878, 368);
   assert((await highlighted()).count > 300, 'the piece is previewed');
   await shot('3-pick');
-  await page.mouse.down(); await page.mouse.move(960, 400); await page.mouse.up();
-  await page.mouse.move(960, 400); await page.mouse.down(); await page.mouse.move(878, 368); await page.mouse.up();
+  await page.mouse.down();
+  await page.mouse.move(960, 400);
+  await page.mouse.up();
+  await page.mouse.move(960, 400);
+  await page.mouse.down();
+  await page.mouse.move(878, 368);
+  await page.mouse.up();
   assert.equal((await page.$$('.shape')).length, shapesBefore - 1, 'orbiting does not add a box');
   await new Promise((r) => setTimeout(r, 300)); // orbit settles
   await page.mouse.click(878, 368);
@@ -448,20 +548,33 @@ try {
 
   // Configuration mistakes are reported and leave the robot loaded.
   const good = await page.$eval('#config', (e) => e.value);
-  await page.$eval('#config', (e) => { e.value = e.value.replace('"velocity"', '"velocty"'); });
+  await page.$eval('#config', (e) => {
+    e.value = e.value.replace('"velocity"', '"velocty"');
+  });
   await page.$eval('#apply', (e) => e.click());
   assert.match(await errorText(), /velocty: unknown field/);
-  await page.$eval('#config', (e, v) => { e.value = v; }, good);
+  await page.$eval(
+    '#config',
+    (e, v) => {
+      e.value = v;
+    },
+    good,
+  );
   await page.$eval('#apply', (e) => e.click());
   assert.equal(await errorText(), '');
 
   // A Y-up glTF holding two parts drawn in robot position. At zero the shoulder
   // joint sits at (-0.1, 0, 0.3), so a part centred at robot (0.15, 0, 0.3) is
   // centred 0.25 m along the shoulder link.
-  await drop([{ name: 'studio.gltf', data: gltf([
-    { name: 'Forearm', center: [0.15, 0, 0.3], size: [0.4, 0.06, 0.04] },
-    { name: 'Hand', center: [0.55, 0, 0.3], size: [0.1, 0.2, 0.05] },
-  ]) }]);
+  await drop([
+    {
+      name: 'studio.gltf',
+      data: gltf([
+        { name: 'Forearm', center: [0.15, 0, 0.3], size: [0.4, 0.06, 0.04] },
+        { name: 'Hand', center: [0.55, 0, 0.3], size: [0.1, 0.2, 0.05] },
+      ]),
+    },
+  ]);
   await choose('studio.gltf: Forearm', 'Moves with', '3');
   let visual = (await config()).stages[2].visual.at(-1);
   assert.deepEqual(visual, { mesh: 'studio.gltf', part: 'Forearm', frame: 'base' });
@@ -499,7 +612,10 @@ try {
 
   // The browser logs the two save conflicts made on purpose above.
   assert.equal(problems.filter((p) => p.includes('409 (Conflict)')).length, 2);
-  assert.deepEqual(problems.filter((p) => !p.includes('409 (Conflict)')), []);
+  assert.deepEqual(
+    problems.filter((p) => !p.includes('409 (Conflict)')),
+    [],
+  );
   console.log('visualizer smoke test passed');
 } finally {
   await browser.close();
@@ -512,7 +628,14 @@ function gltf(parts) {
   const buffers = parts.map(({ size: [x, y, z] }) => {
     const c = [...Array(8).keys()].map((k) => [k & 1 ? x / 2 : -x / 2, k & 2 ? y / 2 : -y / 2, k & 4 ? z / 2 : -z / 2]);
     const position = Buffer.from(new Float32Array(c.flatMap(([a, b, d]) => [a, d, -b])).buffer);
-    const faces = [[0, 2, 3, 1], [4, 5, 7, 6], [0, 1, 5, 4], [2, 6, 7, 3], [0, 4, 6, 2], [1, 3, 7, 5]];
+    const faces = [
+      [0, 2, 3, 1],
+      [4, 5, 7, 6],
+      [0, 1, 5, 4],
+      [2, 6, 7, 3],
+      [0, 4, 6, 2],
+      [1, 3, 7, 5],
+    ];
     const index = Buffer.from(new Uint16Array(faces.flatMap(([a, b, d, e]) => [a, b, d, a, d, e])).buffer);
     return { bytes: Buffer.concat([position, index]), max: [x / 2, z / 2, y / 2] };
   });

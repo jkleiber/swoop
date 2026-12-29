@@ -1,0 +1,10 @@
+# Matches the layout the code already has; line breaks are left to the author.
+BasedOnStyle: Google
+ColumnLimit: 0
+DerivePointerAlignment: false
+SortIncludes: Never
+# Every if, else and loop has braces, with its body on its own line.
+InsertBraces: true
+AllowShortIfStatementsOnASingleLine: Never
+AllowShortLoopsOnASingleLine: false
+AllowShortBlocksOnASingleLine: Never

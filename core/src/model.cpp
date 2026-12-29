@@ -14,7 +14,9 @@ Mat3 rpyToMatrix(const Vec3& rpy) {
 
 namespace {
 void require(bool ok, const std::string& message) {
-  if (!ok) throw std::invalid_argument(message);
+  if (!ok) {
+    throw std::invalid_argument(message);
+  }
 }
 }  // namespace
 
@@ -53,11 +55,13 @@ void RobotModel::finalize() {
   }
   require(std::all_of(driven.begin(), driven.end(), [](char c) { return c; }),
           "every dof must move at least one stage");
-  for (int b = 0; b <= static_cast<int>(stages.size()); ++b)
-    for (const Shape& s : shapesOf(b))
+  for (int b = 0; b <= static_cast<int>(stages.size()); ++b) {
+    for (const Shape& s : shapesOf(b)) {
       require(s.half.allFinite() && s.half.minCoeff() >= 0 && s.radius >= 0 &&
                   s.half.maxCoeff() + s.radius > 0,
               bodyName(b) + "/" + s.name + ": collision shape has no size");
+    }
+  }
 
   // Largest joint displacement magnitude of a stage over its range.
   auto travel = [&](const Stage& s) {
@@ -85,7 +89,9 @@ void RobotModel::finalize() {
     require(std::isfinite(p.margin) && p.margin >= 0, "collision margin must be >= 0");
     // Deepest common ancestor: joints above it move both shapes together.
     int a = p.body_a - 1, b = p.body_b - 1;
-    while (a != b) (a > b ? a : b) = stages[std::max(a, b)].parent;
+    while (a != b) {
+      (a > b ? a : b) = stages[std::max(a, b)].parent;
+    }
     VecX rates = VecX::Zero(numDofs());
     addRates(p.body_a, shapesOf(p.body_a).at(p.shape_a), a, rates);
     addRates(p.body_b, shapesOf(p.body_b).at(p.shape_b), a, rates);
@@ -113,10 +119,11 @@ void RobotModel::forward(const VecX& q, Kinematics& out) const {
     T = out.bodies[s.parent + 1] * s.origin;
     out.axes[i] = T.R * s.axis;
     const double x = s.ratio * q[s.dof] + s.offset;
-    if (s.type == JointType::Linear)
+    if (s.type == JointType::Linear) {
       T.p += x * out.axes[i];
-    else
+    } else {
       T.R = T.R * Eigen::AngleAxisd(x, s.axis).toRotationMatrix();
+    }
   }
 }
 
@@ -176,9 +183,11 @@ void RobotModel::inverseDynamics(const Kinematics& kin, const VecX& qd, const Ve
     P.f += M.f;
     P.n += M.n + (kin.bodies[i + 1].p - kin.bodies[s.parent + 1].p).cross(M.f);
   }
-  for (int d = 0; d < numDofs(); ++d)
-    if (const auto& mo = dofs[d].motor)
+  for (int d = 0; d < numDofs(); ++d) {
+    if (const auto& mo = dofs[d].motor) {
       effort[d] += mo->count * mo->rotor_inertia * mo->gearing * mo->gearing * qdd[d];
+    }
+  }
 }
 
 Distance RobotModel::pairDistance(int i, const Kinematics& kin, double cutoff) const {
@@ -210,7 +219,9 @@ std::vector<RobotModel::Contact> RobotModel::contacts(const VecX& q,
   for (int i = 0; i < static_cast<int>(pairs.size()); ++i) {
     const double limit = threshold.value_or(pairs[i].margin);
     const double d = pairDistance(i, kin, limit).value;
-    if (d < limit) out.push_back({i, d});
+    if (d < limit) {
+      out.push_back({i, d});
+    }
   }
   std::sort(out.begin(), out.end(),
             [](const Contact& a, const Contact& b) { return a.distance < b.distance; });

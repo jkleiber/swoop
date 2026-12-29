@@ -25,7 +25,9 @@ std::string arm(const std::string& collision, const std::string& extra = "") {
 std::vector<std::string> pairNames(const std::string& json) {
   const RobotModel m = parseConfig(json).model;
   std::vector<std::string> out;
-  for (size_t i = 0; i < m.pairs.size(); ++i) out.push_back(m.pairName(i));
+  for (size_t i = 0; i < m.pairs.size(); ++i) {
+    out.push_back(m.pairName(i));
+  }
   return out;
 }
 void expectError(const std::string& json, const std::string& fragment) {
@@ -54,7 +56,9 @@ TEST(Config, IgnoreAndExplicitPairs) {
   const auto m = parseConfig(arm(R"({"margin":0.05,"pairs":[{"a":"a","b":"b","margin":0.2}]})")).model;
   ASSERT_EQ(m.pairs.size(), 9u);
   int custom = 0;
-  for (const auto& p : m.pairs) custom += p.margin == 0.2;
+  for (const auto& p : m.pairs) {
+    custom += p.margin == 0.2;
+  }
   EXPECT_EQ(custom, 1);
 }
 

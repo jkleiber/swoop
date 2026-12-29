@@ -8,7 +8,9 @@ type Path = (string | number)[];
 const isObject = (v: unknown): v is Record<string, Json> => typeof v === 'object' && v !== null && !Array.isArray(v);
 
 export function equal(a: unknown, b: unknown): boolean {
-  if (Array.isArray(a) && Array.isArray(b)) return a.length === b.length && a.every((x, i) => equal(x, b[i]));
+  if (Array.isArray(a) && Array.isArray(b)) {
+    return a.length === b.length && a.every((x, i) => equal(x, b[i]));
+  }
   if (isObject(a) && isObject(b)) {
     const keys = Object.keys(a);
     return keys.length === Object.keys(b).length && keys.every((k) => k in b && equal(a[k], b[k]));
@@ -18,7 +20,9 @@ export function equal(a: unknown, b: unknown): boolean {
 
 /** One line, spaced like the example files. */
 function format(v: Json): string {
-  if (Array.isArray(v)) return `[${v.map(format).join(', ')}]`;
+  if (Array.isArray(v)) {
+    return `[${v.map(format).join(', ')}]`;
+  }
   if (isObject(v)) {
     const fields = Object.entries(v).map(([k, x]) => `${JSON.stringify(k)}: ${format(x)}`);
     return fields.length ? `{ ${fields.join(', ')} }` : '{}';
@@ -31,8 +35,9 @@ const splice = (text: string, from: number, to: number, insert = '') => text.sli
 
 function find(text: string, path: Path): Node {
   let node = parseTree(text)!;
-  for (const step of path)
+  for (const step of path) {
     node = typeof step === 'number' ? node.children![step] : node.children!.find((p) => p.children![0].value === step)!.children![1];
+  }
   return node;
 }
 
@@ -53,10 +58,16 @@ const startsLine = (text: string, at: number) => /^\s*$/.test(text.slice(lineSta
 function append(text: string, path: Path, item: string): string {
   const parent = find(text, path);
   const last = parent.children!.at(-1);
-  if (!last) return splice(text, parent.offset, end(parent), parent.type === 'array' ? `[${item}]` : `{ ${item} }`);
-  if (commaAfter(text, end(last)) < 0) text = splice(text, end(last), end(last), ',');
+  if (!last) {
+    return splice(text, parent.offset, end(parent), parent.type === 'array' ? `[${item}]` : `{ ${item} }`);
+  }
+  if (commaAfter(text, end(last)) < 0) {
+    text = splice(text, end(last), end(last), ',');
+  }
   const comma = commaAfter(text, end(last)) + 1;
-  if (!startsLine(text, last.offset)) return splice(text, comma, comma, ` ${item}`);
+  if (!startsLine(text, last.offset)) {
+    return splice(text, comma, comma, ` ${item}`);
+  }
   const eol = text.includes('\r\n') ? '\r\n' : '\n';
   const indent = text.slice(lineStart(text, last.offset), last.offset);
   // Leave a comment at the end of the line with the item it describes.
@@ -87,27 +98,48 @@ function remove(text: string, path: Path, index: number): string {
 }
 
 function change(text: string, path: Path, from: Json, to: Json): string {
-  if (equal(from, to)) return text;
+  if (equal(from, to)) {
+    return text;
+  }
   if (Array.isArray(from) && Array.isArray(to)) {
     let head = 0;
-    while (head < Math.min(from.length, to.length) && equal(from[head], to[head])) head++;
+    while (head < Math.min(from.length, to.length) && equal(from[head], to[head])) {
+      head++;
+    }
     let tail = 0;
-    while (tail < Math.min(from.length, to.length) - head && equal(from.at(-1 - tail), to.at(-1 - tail))) tail++;
+    while (tail < Math.min(from.length, to.length) - head && equal(from.at(-1 - tail), to.at(-1 - tail))) {
+      tail++;
+    }
     if (from.length > to.length) {
       const extra = from.length - to.length;
-      for (let i = 0; i < extra; i++) text = remove(text, path, from.length - tail - 1 - i);
+      for (let i = 0; i < extra; i++) {
+        text = remove(text, path, from.length - tail - 1 - i);
+      }
       from = [...from.slice(0, from.length - tail - extra), ...from.slice(from.length - tail)];
     }
     from.forEach((x, i) => (text = change(text, [...path, i], x, to[i])));
-    for (const x of to.slice(from.length)) text = append(text, path, format(x));
+    for (const x of to.slice(from.length)) {
+      text = append(text, path, format(x));
+    }
     return text;
   }
   if (isObject(from) && isObject(to)) {
     for (const key of Object.keys(from)) {
-      if (key in to) text = change(text, [...path, key], from[key], to[key]);
-      else text = remove(text, path, find(text, path).children!.findIndex((p) => p.children![0].value === key));
+      if (key in to) {
+        text = change(text, [...path, key], from[key], to[key]);
+      } else {
+        text = remove(
+          text,
+          path,
+          find(text, path).children!.findIndex((p) => p.children![0].value === key),
+        );
+      }
     }
-    for (const key of Object.keys(to)) if (!(key in from)) text = append(text, path, `${JSON.stringify(key)}: ${format(to[key])}`);
+    for (const key of Object.keys(to)) {
+      if (!(key in from)) {
+        text = append(text, path, `${JSON.stringify(key)}: ${format(to[key])}`);
+      }
+    }
     return text;
   }
   const node = find(text, path);
@@ -116,8 +148,12 @@ function change(text: string, path: Path, from: Json, to: Json): string {
 
 /** Drops empty lists and objects that an edit created without filling. */
 function prune(from: Json | undefined, to: Json): Json {
-  if (Array.isArray(to)) return to.map((x, i) => prune(Array.isArray(from) ? from[i] : undefined, x));
-  if (!isObject(to)) return to;
+  if (Array.isArray(to)) {
+    return to.map((x, i) => prune(Array.isArray(from) ? from[i] : undefined, x));
+  }
+  if (!isObject(to)) {
+    return to;
+  }
   const old = isObject(from) ? from : {};
   return Object.fromEntries(
     Object.entries(to)
@@ -133,7 +169,9 @@ export function patchJson(text: string, value: unknown): string {
   const to = prune(from, JSON.parse(JSON.stringify(value)));
   try {
     const out = change(text, [], from, to);
-    if (equal(parse(out, [], options), to)) return out;
+    if (equal(parse(out, [], options), to)) {
+      return out;
+    }
   } catch {
     // Fall through: correct content matters more than keeping the layout.
   }

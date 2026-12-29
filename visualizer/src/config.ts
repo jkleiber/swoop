@@ -49,13 +49,11 @@ export interface RobotConfig {
 
 const VISUAL_KEYS = ['mesh', 'part', 'frame', 'units', 'up', 'origin'];
 
-export const bodyConfig = (config: RobotConfig, body: number): Body =>
-  body === 0 ? (config.base ??= {}) : config.stages[body - 1];
+export const bodyConfig = (config: RobotConfig, body: number): Body => (body === 0 ? (config.base ??= {}) : config.stages[body - 1]);
 
 export const bodyCount = (config: RobotConfig) => config.stages.length + 1;
 
-export const ownerName = (config: RobotConfig, owner: number) =>
-  owner === WORLD ? 'world' : owner === 0 ? 'base' : config.stages[owner - 1].name;
+export const ownerName = (config: RobotConfig, owner: number) => (owner === WORLD ? 'world' : owner === 0 ? 'base' : config.stages[owner - 1].name);
 
 export const shapeList = (config: RobotConfig, owner: number): ShapeConfig[] =>
   owner === WORLD ? (config.obstacles ??= []) : (bodyConfig(config, owner).collision ??= []);
@@ -66,7 +64,9 @@ export const shapeName = (shape: ShapeConfig, index: number) => shape.name ?? `s
 export function uniqueShapeName(config: RobotConfig, owner: number, base: string) {
   const taken = new Set(shapeList(config, owner).map(shapeName));
   let name = base;
-  for (let i = 2; taken.has(name); i++) name = `${base} ${i}`;
+  for (let i = 2; taken.has(name); i++) {
+    name = `${base} ${i}`;
+  }
   return name;
 }
 
@@ -92,22 +92,26 @@ export function changeShape(config: RobotConfig, owner: number, index: number, n
   }
 
   const rules = config.collision;
-  if (!rules) return next?.shape.name;
+  if (!rules) {
+    return next?.shape.name;
+  }
   // A rule is dropped when it no longer matches a shape, or pairs a body with itself.
   const emptied = shapeList(config, owner).length ? null : ownerName(config, owner);
   const rename = (name: string) => (name === before ? after : name === emptied ? null : name);
   const body = (name: string) => name.split('/')[0].replace(/^world$/, 'base'); // both are fixed
   const keep = (a: string | null, b: string | null) => a !== null && b !== null && body(a) !== body(b);
-  if (rules.ignore)
+  if (rules.ignore) {
     rules.ignore = rules.ignore.flatMap(([a, b]): [string, string][] => {
       const [x, y] = [rename(a), rename(b)];
       return x === a && y === b ? [[a, b]] : keep(x, y) ? [[x!, y!]] : [];
     });
-  if (rules.pairs)
+  }
+  if (rules.pairs) {
     rules.pairs = rules.pairs.flatMap((p) => {
       const [a, b] = [rename(p.a), rename(p.b)];
       return a === p.a && b === p.b ? [p] : keep(a, b) ? [{ ...p, a: a!, b: b! }] : [];
     });
+  }
   return next?.shape.name;
 }
 
@@ -116,20 +120,32 @@ export function checkVisuals(config: RobotConfig) {
   for (let b = 0; b < bodyCount(config); b++) {
     const where = b === 0 ? 'base' : `stages[${b - 1}]`;
     const visuals = bodyConfig(config, b).visual ?? [];
-    if (!Array.isArray(visuals)) throw new Error(`${where}.visual: expected an array`);
+    if (!Array.isArray(visuals)) {
+      throw new Error(`${where}.visual: expected an array`);
+    }
     visuals.forEach((v, i) => {
       const at = `${where}.visual[${i}]`;
-      if (typeof v.mesh !== 'string') throw new Error(`${at}.mesh: expected a file name`);
-      for (const key of Object.keys(v)) if (!VISUAL_KEYS.includes(key)) throw new Error(`${at}.${key}: unknown field`);
+      if (typeof v.mesh !== 'string') {
+        throw new Error(`${at}.mesh: expected a file name`);
+      }
+      for (const key of Object.keys(v)) {
+        if (!VISUAL_KEYS.includes(key)) {
+          throw new Error(`${at}.${key}: unknown field`);
+        }
+      }
       const oneOf = (key: 'frame' | 'units' | 'up', allowed: string[]) => {
-        if (v[key] !== undefined && !allowed.includes(v[key]!)) throw new Error(`${at}.${key}: expected ${allowed.join(' or ')}`);
+        if (v[key] !== undefined && !allowed.includes(v[key]!)) {
+          throw new Error(`${at}.${key}: expected ${allowed.join(' or ')}`);
+        }
       };
       oneOf('frame', ['link', 'base']);
       oneOf('units', ['mm', 'cm', 'm', 'in']);
       oneOf('up', ['y', 'z']);
-      for (const a of [v.origin?.xyz, v.origin?.rpy])
-        if (a && !(Array.isArray(a) && a.length === 3 && a.every(Number.isFinite)))
+      for (const a of [v.origin?.xyz, v.origin?.rpy]) {
+        if (a && !(Array.isArray(a) && a.length === 3 && a.every(Number.isFinite))) {
           throw new Error(`${at}.origin: expected arrays of 3 numbers`);
+        }
+      }
     });
   }
 }
@@ -137,11 +153,18 @@ export function checkVisuals(config: RobotConfig) {
 /** The visual that places a given CAD part, if any, and the body it is on. */
 export function findVisual(config: RobotConfig, file: string, part: string) {
   let whole: { body: number; visual: Visual } | undefined;
-  for (let body = 0; body < bodyCount(config); body++)
+  for (let body = 0; body < bodyCount(config); body++) {
     for (const visual of bodyConfig(config, body).visual ?? []) {
-      if (visual.mesh !== file) continue;
-      if (visual.part === part) return { body, visual };
-      if (visual.part === undefined) whole ??= { body, visual };
+      if (visual.mesh !== file) {
+        continue;
+      }
+      if (visual.part === part) {
+        return { body, visual };
+      }
+      if (visual.part === undefined) {
+        whole ??= { body, visual };
+      }
     }
+  }
   return whole;
 }

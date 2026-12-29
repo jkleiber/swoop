@@ -12,7 +12,9 @@ const SELECTED = 0x19e3ff; // --selected in style.css
 
 /** Surface of a box (any side may be zero) inflated by a radius. */
 function roundedBox(half: ArrayLike<number>, radius: number): THREE.BufferGeometry {
-  if (radius === 0) return new THREE.BoxGeometry(2 * half[0], 2 * half[1], 2 * half[2]);
+  if (radius === 0) {
+    return new THREE.BoxGeometry(2 * half[0], 2 * half[1], 2 * half[2]);
+  }
   // Push each octant of a sphere out to its corner of the core box. An even
   // segment count puts seams on the coordinate planes, where faces stretch.
   const sphere = new THREE.BoxGeometry(2, 2, 2, 9, 9, 9);
@@ -20,12 +22,7 @@ function roundedBox(half: ArrayLike<number>, radius: number): THREE.BufferGeomet
   const v = new THREE.Vector3();
   for (let i = 0; i < p.count; i++) {
     v.fromBufferAttribute(p, i).normalize();
-    p.setXYZ(
-      i,
-      v.x * radius + Math.sign(v.x) * half[0],
-      v.y * radius + Math.sign(v.y) * half[1],
-      v.z * radius + Math.sign(v.z) * half[2],
-    );
+    p.setXYZ(i, v.x * radius + Math.sign(v.x) * half[0], v.y * radius + Math.sign(v.y) * half[1], v.z * radius + Math.sign(v.z) * half[2]);
   }
   sphere.computeVertexNormals();
   return sphere;
@@ -33,9 +30,13 @@ function roundedBox(half: ArrayLike<number>, radius: number): THREE.BufferGeomet
 
 function dispose(root: THREE.Object3D) {
   root.traverse((o) => {
-    if (!(o instanceof THREE.Mesh)) return;
+    if (!(o instanceof THREE.Mesh)) {
+      return;
+    }
     o.geometry.dispose();
-    for (const m of [o.material].flat()) m.dispose();
+    for (const m of [o.material].flat()) {
+      m.dispose();
+    }
   });
 }
 
@@ -64,7 +65,9 @@ const pieces = new WeakMap<THREE.BufferGeometry, Int32Array>();
 /** Labels each triangle with the connected piece of the mesh it belongs to. */
 function pieceLabels(geometry: THREE.BufferGeometry): Int32Array {
   const known = pieces.get(geometry);
-  if (known) return known;
+  if (known) {
+    return known;
+  }
   const p = geometry.getAttribute('position');
   const index = geometry.getIndex();
   // Meshes repeat a vertex for every face using it, so join vertices by position.
@@ -74,12 +77,16 @@ function pieceLabels(geometry: THREE.BufferGeometry): Int32Array {
   const vertex = Int32Array.from({ length: p.count }, (_, i) => {
     const key = `${Math.round(p.getX(i) * grid)},${Math.round(p.getY(i) * grid)},${Math.round(p.getZ(i) * grid)}`;
     let id = ids.get(key);
-    if (id === undefined) ids.set(key, (id = ids.size));
+    if (id === undefined) {
+      ids.set(key, (id = ids.size));
+    }
     return id;
   });
   const parent = Int32Array.from({ length: ids.size }, (_, i) => i);
   const find = (i: number) => {
-    while (parent[i] !== i) i = parent[i] = parent[parent[i]];
+    while (parent[i] !== i) {
+      i = parent[i] = parent[parent[i]];
+    }
     return i;
   };
   const corner = (i: number) => vertex[index ? index.getX(i) : i];
@@ -107,7 +114,8 @@ export class RobotView {
   private readonly controls: OrbitControls;
   private bodies: THREE.Group[] = [];
   private ghosts: THREE.Group[] = [];
-  private shapes: { mesh: THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>; body: number; name: string; color: THREE.Color; obstacle: boolean }[] = [];
+  private shapes: { mesh: THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>; body: number; name: string; color: THREE.Color; obstacle: boolean }[] =
+    [];
   private placed: { part: CadPart; holder: THREE.Group; body: number }[] = [];
   private highlight: THREE.Mesh[] = [];
   private showShapes = true;
@@ -140,7 +148,9 @@ export class RobotView {
 
   private resize() {
     const { clientWidth: w, clientHeight: h } = this.host;
-    if (!w || !h) return;
+    if (!w || !h) {
+      return;
+    }
     this.renderer.setSize(w, h);
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
@@ -163,17 +173,11 @@ export class RobotView {
     this.ghosts = Array.from({ length: bodyCount }, group);
     this.shapes = shapes.map((s) => {
       const color = new THREE.Color(s.obstacle ? 0x59626c : LINK_COLORS[s.body % LINK_COLORS.length]);
-      const mesh = new THREE.Mesh(
-        roundedBox(s.half, s.radius),
-        new THREE.MeshStandardMaterial({ color, roughness: 0.8, transparent: true }),
-      );
+      const mesh = new THREE.Mesh(roundedBox(s.half, s.radius), new THREE.MeshStandardMaterial({ color, roughness: 0.8, transparent: true }));
       mesh.applyMatrix4(new THREE.Matrix4().fromArray(s.matrix));
       this.bodies[s.body].add(mesh);
       if (s.body > 0) {
-        const ghost = new THREE.Mesh(
-          mesh.geometry.clone(),
-          new THREE.MeshBasicMaterial({ color: GOAL, transparent: true, opacity: 0.16, depthWrite: false }),
-        );
+        const ghost = new THREE.Mesh(mesh.geometry.clone(), new THREE.MeshBasicMaterial({ color: GOAL, transparent: true, opacity: 0.16, depthWrite: false }));
         ghost.applyMatrix4(new THREE.Matrix4().fromArray(s.matrix));
         this.ghosts[s.body].add(ghost);
       }
@@ -185,17 +189,22 @@ export class RobotView {
   /** Places CAD parts. `zeroPoses` are the body poses with every joint at zero. */
   setParts(parts: { part: CadPart; body: number; visual: Visual }[], zeroPoses?: Float64Array) {
     this.select(null);
-    for (const { holder } of this.placed) holder.removeFromParent();
+    for (const { holder } of this.placed) {
+      holder.removeFromParent();
+    }
     this.placed = parts.map(({ part, body, visual }) => {
       const [x, y, z] = visual.origin?.xyz ?? [0, 0, 0];
       const [r, p, w] = visual.origin?.rpy ?? [0, 0, 0];
       const unit = hasFixedUnit(part.file) ? 'm' : (visual.units ?? defaultUnit(part.file));
       const m = new THREE.Matrix4();
-      if (visual.frame === 'base' && zeroPoses)
+      if (visual.frame === 'base' && zeroPoses) {
         m.fromArray(zeroPoses, 16 * body).invert(); // modelled in place on the assembled robot
+      }
       m.multiply(new THREE.Matrix4().makeTranslation(x, y, z));
       m.multiply(new THREE.Matrix4().makeRotationFromEuler(new THREE.Euler(r, p, w, 'ZYX')));
-      if ((visual.up ?? defaultUp(part.file)) === 'y') m.multiply(new THREE.Matrix4().makeRotationX(Math.PI / 2));
+      if ((visual.up ?? defaultUp(part.file)) === 'y') {
+        m.multiply(new THREE.Matrix4().makeRotationX(Math.PI / 2));
+      }
       m.scale(new THREE.Vector3().setScalar(UNITS[unit]));
       const holder = new THREE.Group();
       holder.matrixAutoUpdate = false;
@@ -214,12 +223,21 @@ export class RobotView {
       (mesh.material as THREE.Material).dispose(); // the geometry belongs to the target
     }
     this.highlight = [];
-    if (!target) return;
+    if (!target) {
+      return;
+    }
     if (Array.isArray(target)) {
-      for (const s of this.shapes)
-        if (target.some((t) => s.body === t.body && s.name === t.name && s.obstacle === t.obstacle)) this.addHighlight(s.mesh, s.body, false);
+      for (const s of this.shapes) {
+        if (target.some((t) => s.body === t.body && s.name === t.name && s.obstacle === t.obstacle)) {
+          this.addHighlight(s.mesh, s.body, false);
+        }
+      }
     } else {
-      for (const p of this.placed) if (p.part === target) this.addHighlight(p.holder, p.body, true);
+      for (const p of this.placed) {
+        if (p.part === target) {
+          this.addHighlight(p.holder, p.body, true);
+        }
+      }
     }
   }
 
@@ -230,7 +248,9 @@ export class RobotView {
     root.updateWorldMatrix(true, true);
     const toBody = body.matrixWorld.clone().invert();
     root.traverse((o) => {
-      if (!(o instanceof THREE.Mesh)) return;
+      if (!(o instanceof THREE.Mesh)) {
+        return;
+      }
       const add = (material: THREE.Material, renderOrder: number) => {
         const mesh = new THREE.Mesh(o.geometry, material);
         mesh.matrixAutoUpdate = false;
@@ -238,11 +258,25 @@ export class RobotView {
         mesh.renderOrder = renderOrder;
         added.push(mesh);
       };
-      if (solid)
-        add(new THREE.MeshStandardMaterial({ color: SELECTED, emissive: SELECTED, emissiveIntensity: 0.35, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 }), 0);
+      if (solid) {
+        add(
+          new THREE.MeshStandardMaterial({
+            color: SELECTED,
+            emissive: SELECTED,
+            emissiveIntensity: 0.35,
+            side: THREE.DoubleSide,
+            polygonOffset: true,
+            polygonOffsetFactor: -1,
+            polygonOffsetUnits: -1,
+          }),
+          0,
+        );
+      }
       add(new THREE.MeshBasicMaterial({ color: SELECTED, transparent: true, opacity: solid ? 0.3 : 0.5, depthTest: false, depthWrite: false }), 1);
     });
-    if (added.length) body.add(...added);
+    if (added.length) {
+      body.add(...added);
+    }
     this.highlight.push(...added);
   }
 
@@ -253,9 +287,13 @@ export class RobotView {
     ray.setFromCamera(new THREE.Vector2(((e.clientX - r.left) / r.width) * 2 - 1, 1 - ((e.clientY - r.top) / r.height) * 2), this.camera);
     this.scene.updateMatrixWorld();
     const hit = ray.intersectObjects(this.placed.map((p) => p.holder))[0];
-    if (!hit || hit.faceIndex == null || !(hit.object instanceof THREE.Mesh)) return null;
+    if (!hit || hit.faceIndex == null || !(hit.object instanceof THREE.Mesh)) {
+      return null;
+    }
     let root: THREE.Object3D | null = hit.object;
-    while (root && !this.placed.some((p) => p.holder === root)) root = root.parent;
+    while (root && !this.placed.some((p) => p.holder === root)) {
+      root = root.parent;
+    }
     const { part, body } = this.placed.find((p) => p.holder === root)!;
 
     const geometry: THREE.BufferGeometry = hit.object.geometry;
@@ -266,8 +304,12 @@ export class RobotView {
     const bounds = new THREE.Box3();
     const v = new THREE.Vector3();
     for (let t = 0; t < labels.length; t++) {
-      if (labels[t] !== labels[hit.faceIndex]) continue;
-      for (let i = 3 * t; i < 3 * t + 3; i++) bounds.expandByPoint(v.fromBufferAttribute(position, index ? index.getX(i) : i).applyMatrix4(toBody));
+      if (labels[t] !== labels[hit.faceIndex]) {
+        continue;
+      }
+      for (let i = 3 * t; i < 3 * t + 3; i++) {
+        bounds.expandByPoint(v.fromBufferAttribute(position, index ? index.getX(i) : i).applyMatrix4(toBody));
+      }
     }
     return { part, body, bounds };
   }
@@ -294,21 +336,37 @@ export class RobotView {
     canvas.style.cursor = 'crosshair';
     const { signal } = listeners;
     let down: PointerEvent | null = null;
-    canvas.addEventListener('pointermove', (e) => {
-      if (e.buttons) return; // orbiting
-      const piece = this.pieceAt(e);
-      preview.removeFromParent();
-      if (!piece) return;
-      piece.bounds.getCenter(preview.position);
-      piece.bounds.getSize(preview.scale);
-      this.bodies[piece.body].add(preview);
-    }, { signal });
+    canvas.addEventListener(
+      'pointermove',
+      (e) => {
+        if (e.buttons) {
+          return; // orbiting
+        }
+        const piece = this.pieceAt(e);
+        preview.removeFromParent();
+        if (!piece) {
+          return;
+        }
+        piece.bounds.getCenter(preview.position);
+        piece.bounds.getSize(preview.scale);
+        this.bodies[piece.body].add(preview);
+      },
+      { signal },
+    );
     canvas.addEventListener('pointerdown', (e) => (down = e), { signal });
-    canvas.addEventListener('pointerup', (e) => {
-      if (!down || down.button !== 0 || Math.hypot(e.clientX - down.clientX, e.clientY - down.clientY) > 4) return; // orbiting
-      const piece = this.pieceAt(e);
-      if (piece) finish(piece);
-    }, { signal });
+    canvas.addEventListener(
+      'pointerup',
+      (e) => {
+        if (!down || down.button !== 0 || Math.hypot(e.clientX - down.clientX, e.clientY - down.clientY) > 4) {
+          return; // orbiting
+        }
+        const piece = this.pieceAt(e);
+        if (piece) {
+          finish(piece);
+        }
+      },
+      { signal },
+    );
   }
 
   cancelPick() {
@@ -318,17 +376,25 @@ export class RobotView {
   /** Bounding box of a placed part in its body's frame, in metres. */
   partBounds(part: CadPart): THREE.Box3 | undefined {
     const placed = this.placed.find((p) => p.part === part);
-    if (!placed) return;
+    if (!placed) {
+      return;
+    }
     const box = new THREE.Box3();
     const v = new THREE.Vector3();
     const visit = (o: THREE.Object3D, parent: THREE.Matrix4) => {
-      if (o.matrixAutoUpdate) o.updateMatrix();
+      if (o.matrixAutoUpdate) {
+        o.updateMatrix();
+      }
       const m = parent.clone().multiply(o.matrix);
       if (o instanceof THREE.Mesh) {
         const p = o.geometry.getAttribute('position');
-        for (let i = 0; i < p.count; i++) box.expandByPoint(v.fromBufferAttribute(p, i).applyMatrix4(m));
+        for (let i = 0; i < p.count; i++) {
+          box.expandByPoint(v.fromBufferAttribute(p, i).applyMatrix4(m));
+        }
       }
-      for (const c of o.children) visit(c, m);
+      for (const c of o.children) {
+        visit(c, m);
+      }
     };
     visit(placed.holder, new THREE.Matrix4());
     return box;
@@ -337,9 +403,7 @@ export class RobotView {
   setPose(poses: Float64Array, contacts: Contact[]) {
     this.apply(this.bodies, poses);
     for (const s of this.shapes) {
-      const hit = contacts.some(
-        (c) => (c.bodyA === s.body && c.shapeA === s.name) || (c.bodyB === s.body && c.shapeB === s.name),
-      );
+      const hit = contacts.some((c) => (c.bodyA === s.body && c.shapeA === s.name) || (c.bodyB === s.body && c.shapeB === s.name));
       s.mesh.material.color.copy(hit ? COLLISION : s.color);
       s.mesh.visible = hit || s.obstacle || this.showShapes;
     }
@@ -347,13 +411,18 @@ export class RobotView {
 
   /** Shows the goal as a ghost, in red if the arm cannot go there. */
   setGoal(poses: Float64Array | null, unreachable = false) {
-    for (const g of this.ghosts)
+    for (const g of this.ghosts) {
       for (const mesh of g.children as THREE.Mesh<THREE.BufferGeometry, THREE.MeshBasicMaterial>[]) {
         mesh.material.color.set(unreachable ? COLLISION : GOAL);
         mesh.material.opacity = unreachable ? 0.35 : 0.16;
       }
-    for (const g of this.ghosts) g.visible = poses !== null;
-    if (poses) this.apply(this.ghosts, poses);
+    }
+    for (const g of this.ghosts) {
+      g.visible = poses !== null;
+    }
+    if (poses) {
+      this.apply(this.ghosts, poses);
+    }
   }
 
   setShowShapes(show: boolean) {

@@ -31,23 +31,23 @@ class Trajectory {
 };
 
 struct PlannerOptions {
-  int segments = 32;            // spline segments per trajectory
-  double max_time = 0.25;       // seconds of planning before giving up
-  double smoothness = 1e-3;     // weight on changes in acceleration, vs. duration
-  int max_seeds = 4;            // initial guesses tried when the direct path is blocked
-  int max_iterations = 200;     // Newton steps per seed
-  double limit_headroom = 0.01; // fraction of each limit reserved by the optimizer
-  unsigned random_seed = 1;     // plans are reproducible for a given seed
+  int segments = 32;             // spline segments per trajectory
+  double max_time = 0.25;        // seconds of planning before giving up
+  double smoothness = 1e-3;      // weight on changes in acceleration, vs. duration
+  int max_seeds = 4;             // initial guesses tried when the direct path is blocked
+  int max_iterations = 200;      // Newton steps per seed
+  double limit_headroom = 0.01;  // fraction of each limit reserved by the optimizer
+  unsigned random_seed = 1;      // plans are reproducible for a given seed
 };
 
 struct PlanRequest {
   VecX start_position;
-  VecX start_velocity;      // empty means zero
+  VecX start_velocity;  // empty means zero
   // Empty means unknown: joints are taken to be braking just enough to stop
   // within their range, which is zero at rest and close to it with room to spare.
   VecX start_acceleration;
   VecX goal_position;
-  VecX goal_velocity;  // empty means zero
+  VecX goal_velocity;             // empty means zero
   double velocity_scale = 1;      // (0, 1], scales every velocity limit
   double acceleration_scale = 1;  // (0, 1], scales every acceleration limit
 };

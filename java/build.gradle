@@ -21,8 +21,9 @@ java {
 }
 
 // The jar bundles one native library per platform under /native/<os>-<arch>.
-// This builds the one for the machine it runs on. Libraries built on other
-// platforms can be dropped into java/native/<os>-<arch>/.
+// This builds the one for the machine it runs on and, if an ARM64
+// cross-compiler is installed, linux-arm64. Libraries built elsewhere can be dropped
+// into java/native/<os>-<arch>/.
 def repo = projectDir.parentFile
 def nativeOut = layout.buildDirectory.dir('native')
 
@@ -31,24 +32,47 @@ def hostOs = os.contains('win') ? 'windows' : os.contains('mac') ? 'macos' : 'li
 def hostArch = [amd64: 'x86_64', x86_64: 'x86_64', aarch64: 'arm64', arm64: 'arm64']
         .getOrDefault(System.getProperty('os.arch'), System.getProperty('os.arch'))
 
-def platform = "${hostOs}-${hostArch}"
-def buildDir = new File(repo, "build-jni-${platform}")
+// Platform -> extra CMake arguments.
+def platforms = [("${hostOs}-${hostArch}".toString()): []]
+if (hostOs != 'windows' && !platforms.containsKey('linux-arm64')) {
+    // WPILib's Systemcore compiler if there is one, else the distribution's.
+    def wpilib = new File(System.getProperty('user.home'), 'wpilib')
+            .with { it.listFiles()?.toList() ?: [] }
+            .sort { it.name }.reverse().collect { new File(it, 'systemcore/bin') }
+    def dirs = System.getenv('PATH').split(File.pathSeparator).collect { new File(it) } + wpilib
+    def find = { pattern -> dirs.findResult { d -> d.listFiles()?.find { it.name ==~ pattern && it.canExecute() } } }
+    def compiler = find(/aarch64-systemcore\d+-linux-gnu-g\+\+/) ?: find(/aarch64-linux-gnu-g\+\+/)
+    if (compiler) {
+        platforms['linux-arm64'] = [
+            "-DCMAKE_TOOLCHAIN_FILE=${repo}/cmake/linux-arm64.toolchain.cmake",
+            "-DCMAKE_CXX_COMPILER=${compiler}",
+            "-DCMAKE_C_COMPILER=${compiler.path[0..-4]}gcc"]*.toString()
+    } else if (!file('native/linux-arm64').exists()) {
+        logger.warn('Leaving out linux-arm64 (Systemcore): no ARM64 compiler found, see README.md.')
+    }
+}
 
-tasks.register('configureNative', Exec) {
-    commandLine 'cmake', '-S', repo, '-B', buildDir, '-DCMAKE_BUILD_TYPE=Release',
-            '-DTRAJOPT_BUILD_TESTS=OFF', '-DTRAJOPT_BUILD_JNI=ON',
-            "-DTRAJOPT_JAVA_HOME=${System.getProperty('java.home')}"
+platforms.each { platform, extraArgs ->
+    def buildDir = new File(repo, "build-jni-${platform}")
+    tasks.register("configureNative-${platform}", Exec) {
+        commandLine(['cmake', '-S', repo, '-B', buildDir, '-DCMAKE_BUILD_TYPE=Release',
+                     '-DTRAJOPT_BUILD_TESTS=OFF', '-DTRAJOPT_BUILD_JNI=ON',
+                     "-DTRAJOPT_JAVA_HOME=${System.getProperty('java.home')}"] + extraArgs)
+    }
+    tasks.register("compileNative-${platform}", Exec) {
+        dependsOn "configureNative-${platform}"
+        commandLine 'cmake', '--build', buildDir, '--config', 'Release', '--parallel', '--target', 'trajopt_jni'
+    }
 }
-tasks.register('compileNative', Exec) {
-    dependsOn 'configureNative'
-    commandLine 'cmake', '--build', buildDir, '--config', 'Release', '--parallel', '--target', 'trajopt_jni'
-}
+
 tasks.register('copyNative', Sync) {
-    dependsOn 'compileNative'
-    from(buildDir) {
-        include '**/libtrajopt_jni.so', '**/libtrajopt_jni.dylib', '**/trajopt_jni.dll'
-        eachFile { path = "native/${platform}/${name}" }
-        includeEmptyDirs = false
+    platforms.keySet().each { platform ->
+        dependsOn "compileNative-${platform}"
+        from(new File(repo, "build-jni-${platform}")) {
+            include '**/libtrajopt_jni.so', '**/libtrajopt_jni.dylib', '**/trajopt_jni.dll'
+            eachFile { path = "native/${platform}/${name}" }
+            includeEmptyDirs = false
+        }
     }
     into nativeOut
 }

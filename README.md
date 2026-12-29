@@ -45,9 +45,15 @@ cd java
 
 `JAVA_HOME` must be a JDK 17 or newer.
 
-The jar runs on the kind of machine that built it. For another one, such as an ARM robot controller
-when building on an x86 computer, build there and copy its `libtrajopt_jni.so` into
-`java/native/linux-arm64/` here before building; the jar then holds both.
+The jar also covers 64-bit ARM Linux, such as the FRC Systemcore, if the build finds a compiler for it;
+it warns if not. Either of these will do:
+
+- WPILib's Systemcore compiler, in `~/wpilib/<year>/systemcore` or on the `PATH`. Its
+  [releases](https://github.com/wpilibsuite/opensdk/releases) are named `arm64-systemcore-2027-<host>`.
+- On Debian or Ubuntu, `sudo apt install g++-aarch64-linux-gnu`.
+
+On Windows, build the library on an ARM64 Linux machine and copy its `libtrajopt_jni.so` into
+`java/native/linux-arm64/`.
 
 ```java
 var planner = new TrajectoryPlanner(ArmConfig.fromFile(Path.of("arm.json")));  // once, at startup

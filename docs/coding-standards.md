@@ -49,10 +49,13 @@ step that is not obvious. Be concise and say exactly what happens.
 
 ## Names
 
-These rules are for C++.
-
 Say what a thing is, not what symbol a textbook uses for it. Every variable, parameter and member has at least three
-characters. The exceptions are loop counters called `i`, `j` or `k`, and `_` for a value that is not used.
+characters. The exceptions are:
+
+- loop counters called `i`, `j` or `k`
+- the coordinates `x`, `y` and `z` in TypeScript, JavaScript and Java
+- `_` for an unused part of a C++ structured binding; leave an unused C++ parameter unnamed
+- `_` for an unused TypeScript or JavaScript parameter, and the page helpers `$` and `el`
 
 ```cpp
 // No
@@ -63,13 +66,15 @@ const double effort_weight =
     (current_weight + voltage_weight * motor.resistance) / torque_per_amp;
 ```
 
+C++ also uses these styles. The other languages keep their usual ones.
+
 | Kind | Style | Example |
 | --- | --- | --- |
 | Type, enum value, template parameter | `CamelCase` | `RobotModel` |
 | Function | `camelBack` | `findPath` |
 | Variable, parameter, public member | `lower_case` | `segment_time` |
 | Private member | `lower_case_` | `joint_count_` |
-| Constant | `kCamelCase` | `kLimitTolerance` |
+| `constexpr`, or constant outside a function | `kCamelCase` | `kLimitTolerance` |
 
 ## Units
 
@@ -86,13 +91,16 @@ function promises, and helpers used by one file stay in that file's unnamed name
 
 | | Checks | Run by | Fix with |
 | --- | --- | --- | --- |
-| C++ | Braces, one step per statement, names, layout with lines of up to 100 characters | `ctest` | `.tools/clang/bin/clang-format -i <files>` for layout; names by hand |
-| TypeScript, JavaScript | Braces, one step per statement, layout | `npm test` or `npm run lint` | `npm run lint:fix` |
-| Java | Braces, one step per statement except nested `? :` | `./gradlew build` | By hand |
+| C++ | Braces, one step per statement, names, layout with lines of up to 100 characters | `ctest` | `.tools/clang/bin/clang-format -i <files>` for layout; the rest by hand |
+| TypeScript, JavaScript | Braces, one step per statement, names, layout with lines of up to 160 characters | `npm test` or `npm run lint` | `npm run lint:fix` for layout; the rest by hand |
+| Java | Braces, one step per statement, names | `./gradlew build` | By hand |
 
 The C++ checks use clang-format and clang-tidy, set up in `.clang-format` and `.clang-tidy`. Install them once with
 `./scripts/setup-clang-tools.sh`, then run CMake again. Without them, CMake warns that the checks are off. Checking
-`bindings/` also needs a JDK (`JAVA_HOME`) and Emscripten. Editors that use clangd
-show the same problems as you type; see [Editor setup](../README.md#editor-setup).
+`bindings/jni` also needs a JDK. Checking `bindings/wasm` needs Emscripten, and does not work on macOS.
 
-Naming the parts of long expressions, blank lines, comments, units and file size are left to review.
+Editors that use clangd show most of these problems as you type, but `ctest` is the full check. See
+[Editor setup](../README.md#editor-setup).
+
+These are left to review: naming the parts of long expressions, blank lines, comments, units and file size. So are
+short member names and `one = two = 3` in TypeScript and JavaScript.

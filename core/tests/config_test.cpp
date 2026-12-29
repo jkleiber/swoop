@@ -1,8 +1,8 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
-
 #include <numbers>
+#include <stdexcept>
 
 #include "swoop/config.hpp"
 
@@ -73,11 +73,47 @@ TEST(Config, MistakesAreReportedByField) {
   expectError(R"({"stages":[]})", "no stages");
 }
 
+TEST(Config, NumbersTooLargeForADoubleAreReported) {
+  expectError(R"({"gravity":[0,0,1e999],"stages":[]})", "not valid JSON");
+}
+
+TEST(Config, MotorCountMustBeASmallWholeNumber) {
+  auto with_count = [](const std::string& count) {
+    return R"({"stages":[{"name":"a","type":"linear","axis":[0,0,1],)" + kLimits +
+           R"(,"motor":{"type":"neo","count":)" + count + "}}]}";
+  };
+  EXPECT_EQ(parseConfig(with_count("2")).model.dofs[0].motor->count, 2);
+  for (const char* count : {"0", "1.5", "1e10", "-1"}) {
+    expectError(with_count(count), "stages[0].motor.count: expected a whole number from 1");
+  }
+}
+
+TEST(Config, ShapesRejectFieldsOfOtherTypes) {
+  auto obstacle = [](const std::string& fields) {
+    return R"({"obstacles":[{)" + fields + R"(}],"stages":[]})";
+  };
+  expectError(obstacle(R"("type":"sphere","radius":0.1,"origin":{"xyz":[1,0,0]})"),
+              "obstacles[0].origin: does not apply to a sphere");
+  expectError(
+      obstacle(R"("type":"capsule","radius":0.1,"from":[0,0,0],"to":[1,0,0],"size":[1,1,1])"),
+      "obstacles[0].size: does not apply to a capsule");
+  expectError(obstacle(R"("type":"box","size":[1,1,1],"center":[1,0,0])"),
+              "obstacles[0].center: does not apply to a box");
+}
+
+TEST(Config, NamesMustBePrintable) {
+  const std::string start = R"({"stages":[{"type":"linear","axis":[0,0,1],)" + kLimits;
+  expectError(start + R"(,"name":""}]})", "stages[0].name: a name cannot be empty");
+  expectError(start + R"(,"name":"up\nper"}]})", "stages[0].name: a name cannot be empty");
+  expectError(R"({"obstacles":[{"name":"\t","type":"box","size":[1,1,1]}],"stages":[]})",
+              "obstacles[0].name: a name cannot be empty");
+}
+
 TEST(Config, MotorPresetMatchesDatasheet) {
   const Motor motor =
       *loadConfigFile(std::string(ROBOTS_DIR) + "/elevator_arm.json").model.dofs[1].motor;
-  EXPECT_NEAR(motor.max_voltage / motor.resistance * motor.torque_constant, 7.09,
-              1e-9);  // stall torque
+  const double stall_torque = motor.max_voltage / motor.resistance * motor.torque_constant;
+  EXPECT_NEAR(stall_torque, 7.09, 1e-9);
 
   // At free speed the motor draws its free current.
   EXPECT_NEAR((12 - 6000 * 2 * std::numbers::pi / 60 / motor.velocity_constant) / motor.resistance,

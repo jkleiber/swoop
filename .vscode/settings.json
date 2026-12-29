@@ -1,5 +1,6 @@
 {
-  // The version that ctest's formatting check agrees with, from scripts/setup-clang-tools.sh.
+  // From scripts/setup-clang-tools.sh. Its formatting has to match the separate clang-format that
+  // ctest runs, so after changing either version, check that format-on-save leaves ctest passing.
   "clangd.path": "${workspaceFolder}/.tools/clang/bin/clangd",
   "clangd.arguments": ["--clang-tidy", "--background-index"],
   "clangd.onConfigChanged": "restart",

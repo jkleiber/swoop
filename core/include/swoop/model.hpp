@@ -108,7 +108,9 @@ struct CollisionPair {
 };
 
 struct Distance {
-  double value = kInf;  // signed; negative when penetrating
+  double value = kInf;  // m; negative when penetrating
+
+  // Closest point on each shape, in the frame of the poses.
   Vec3 point_a = Vec3::Zero();
   Vec3 point_b = Vec3::Zero();
   Vec3 normal = Vec3::UnitZ();  // unit vector from shape B towards shape A
@@ -116,8 +118,8 @@ struct Distance {
 
 /// Signed distance between two posed shapes. If they are certainly further apart
 /// than `cutoff`, may return a lower bound (still > cutoff) without witnesses.
-Distance shapeDistance(const Shape& start, const Pose& pose_a, const Shape& end, const Pose& pose_b,
-                       double cutoff = kInf);
+Distance shapeDistance(const Shape& shape_a, const Pose& pose_a, const Shape& shape_b,
+                       const Pose& pose_b, double cutoff = kInf);
 
 struct Kinematics {
   std::vector<Pose> bodies;  // size stages + 1; [0] is the base
@@ -138,6 +140,7 @@ class RobotModel {
   void finalize();
 
   int numDofs() const { return static_cast<int>(dofs.size()); }
+  bool hasMotors() const;  // whether any joint has one
   const std::vector<Shape>& shapesOf(int body) const {
     return body == 0 ? base_shapes : stages[body - 1].shapes;
   }

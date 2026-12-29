@@ -1,2 +1,2 @@
 CompileFlags:
-  CompilationDatabase: build  # written by `cmake --preset dev`
+  CompilationDatabase: build  # written by scripts/setup-ide.sh

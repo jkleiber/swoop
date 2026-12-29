@@ -18,6 +18,10 @@ void require(bool condition, const std::string& message) {
     throw std::invalid_argument(message);
   }
 }
+
+bool isFinite(const Pose& pose) {
+  return pose.rotation.allFinite() && pose.translation.allFinite();
+}
 }  // namespace
 
 void RobotModel::finalize() {
@@ -41,9 +45,13 @@ void RobotModel::finalize() {
       require(motor.torque_constant > 0 && motor.velocity_constant > 0 && motor.resistance > 0 &&
                   motor.count > 0 && motor.gearing > 0,
               dof.name + ": motor constants, count and gearing must be > 0");
+      require(std::isfinite(motor.torque_constant) && std::isfinite(motor.velocity_constant) &&
+                  std::isfinite(motor.resistance) && std::isfinite(motor.gearing),
+              dof.name + ": motor constants and gearing must be finite");
       require(motor.efficiency > 0 && motor.efficiency <= 1,
               dof.name + ": efficiency must be in (0, 1]");
-      require(motor.rotor_inertia >= 0, dof.name + ": rotor inertia must be >= 0");
+      require(std::isfinite(motor.rotor_inertia) && motor.rotor_inertia >= 0,
+              dof.name + ": rotor inertia must be finite and >= 0");
       require(motor.max_voltage > 0 && motor.bus_voltage > 0 && motor.max_stator_current > 0 &&
                   motor.max_supply_current > 0,
               dof.name + ": voltage and current limits must be > 0");
@@ -58,7 +66,13 @@ void RobotModel::finalize() {
     require(stage.dof >= 0 && stage.dof < numDofs(), stage.name + ": bad dof index");
     require(stage.axis.allFinite() && stage.axis.norm() > 1e-9,
             stage.name + ": axis must be non-zero");
-    require(stage.mass >= 0, stage.name + ": mass must be >= 0");
+    require(isFinite(stage.origin), stage.name + ": origin must be finite");
+    require(std::isfinite(stage.ratio) && std::isfinite(stage.offset),
+            stage.name + ": ratio and offset must be finite");
+    require(std::isfinite(stage.mass) && stage.mass >= 0,
+            stage.name + ": mass must be finite and >= 0");
+    require(stage.com.allFinite() && stage.inertia.allFinite(),
+            stage.name + ": centre of mass and inertia must be finite");
 
     stage.axis.normalize();
     driven[stage.dof] = 1;
@@ -66,8 +80,11 @@ void RobotModel::finalize() {
   require(std::all_of(driven.begin(), driven.end(), [](char is_driven) { return is_driven; }),
           "every dof must move at least one stage");
 
-  for (int body = 0; body <= static_cast<int>(stages.size()); ++body) {
+  const int last_body = static_cast<int>(stages.size());
+  for (int body = 0; body <= last_body; ++body) {
     for (const Shape& shape : shapesOf(body)) {
+      require(isFinite(shape.pose) && std::isfinite(shape.radius),
+              bodyName(body) + "/" + shape.name + ": collision shape must be finite");
       require(shape.half.allFinite() && shape.half.minCoeff() >= 0 && shape.radius >= 0 &&
                   shape.half.maxCoeff() + shape.radius > 0,
               bodyName(body) + "/" + shape.name + ": collision shape has no size");
@@ -99,8 +116,15 @@ void RobotModel::finalize() {
     }
   };
 
+  auto shape_exists = [&](int body, int shape) {
+    return body >= 0 && body <= last_body && shape >= 0 &&
+           shape < static_cast<int>(shapesOf(body).size());
+  };
+
   pair_rates_.clear();
   for (const CollisionPair& pair : pairs) {
+    require(shape_exists(pair.body_a, pair.shape_a) && shape_exists(pair.body_b, pair.shape_b),
+            "collision pair names a shape that does not exist");
     require(std::isfinite(pair.margin) && pair.margin >= 0, "collision margin must be >= 0");
 
     // Deepest common ancestor: joints above it move both shapes together.
@@ -117,10 +141,15 @@ void RobotModel::finalize() {
 
     // Add up the rates of the joints between the ancestor and each shape.
     VecX rates = VecX::Zero(numDofs());
-    add_rates(pair.body_a, shapesOf(pair.body_a).at(pair.shape_a), ancestor_a, rates);
-    add_rates(pair.body_b, shapesOf(pair.body_b).at(pair.shape_b), ancestor_a, rates);
+    add_rates(pair.body_a, shapesOf(pair.body_a)[pair.shape_a], ancestor_a, rates);
+    add_rates(pair.body_b, shapesOf(pair.body_b)[pair.shape_b], ancestor_a, rates);
     pair_rates_.push_back(rates);
   }
+}
+
+bool RobotModel::hasMotors() const {
+  return std::any_of(dofs.begin(), dofs.end(),
+                     [](const Dof& dof) { return dof.motor.has_value(); });
 }
 
 std::string RobotModel::pairName(int pair) const {

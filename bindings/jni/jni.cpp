@@ -58,8 +58,14 @@ auto guarded(JNIEnv* env, F&& action) -> decltype(action()) {
   } catch (...) {
     message = "unknown native error";
   }
-  if (!env->ExceptionCheck()) {
-    env->ThrowNew(env->FindClass(type), message.c_str());
+  if (env->ExceptionCheck()) {
+    return {};
+  }
+
+  // FindClass throws an exception of its own if it fails.
+  jclass exception = env->FindClass(type);
+  if (exception) {
+    env->ThrowNew(exception, message.c_str());
   }
   return {};
 }
@@ -146,10 +152,20 @@ JNIEXPORT jobject JNICALL Java_io_github_jkleiber_swoop_Native_plan(
       return nullptr;
     }
 
+    // Stop if either allocation runs out of memory: JNI forbids most calls while the resulting
+    // OutOfMemoryError is pending.
+    jbyteArray message = toBytes(env, result.message);
+    if (!message) {
+      return nullptr;
+    }
+    jdoubleArray control_points = toArray(env, points.data(), static_cast<size_t>(points.size()));
+    if (!control_points) {
+      return nullptr;
+    }
+
     // The arguments follow the constructor signature above.
     return env->NewObject(
-        type, init, static_cast<jint>(result.status), toBytes(env, result.message),
-        toArray(env, points.data(), static_cast<size_t>(points.size())),
+        type, init, static_cast<jint>(result.status), message, control_points,
         result.trajectory.segmentTime(), result.solve_time, result.validation.min_distance,
         static_cast<jint>(result.validation.closest_pair), static_cast<jint>(result.iterations));
   });

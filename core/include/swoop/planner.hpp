@@ -1,10 +1,13 @@
 #pragma once
 #include <string>
+#include <utility>
 
 #include "swoop/model.hpp"
 
 namespace swoop {
 
+/// One value per joint, in the order of RobotModel::dofs: the stages with their own limits, in file
+/// order. Units are m or rad, and seconds.
 struct State {
   VecX position, velocity, acceleration;
 };
@@ -34,9 +37,9 @@ class Trajectory {
 
 struct PlannerOptions {
   int segments = 32;             // spline segments per trajectory
-  double max_time = 0.25;        // seconds of planning before giving up
+  double max_time = 0.25;        // seconds of planning before giving up, at most 3600
   double smoothness = 1e-3;      // weight on changes in acceleration, vs. duration
-  int max_seeds = 4;             // initial guesses tried when the direct path is blocked
+  int max_seeds = 4;             // most initial guesses: the straight line, then searched paths
   int max_iterations = 200;      // Newton steps per seed
   double limit_headroom = 0.01;  // fraction of each limit reserved by the optimizer
   unsigned random_seed = 1;      // plans are reproducible for a given seed
@@ -46,13 +49,18 @@ struct PlanRequest {
   VecX start_position;
   VecX start_velocity;  // empty means zero
 
-  // Empty means unknown: joints are taken to be braking just enough to stop
-  // within their range, which is zero at rest and close to it with room to spare.
+  // Empty means unknown: each joint is assumed to be braking just enough to stop
+  // within its range. A joint at rest gets zero.
   VecX start_acceleration;
   VecX goal_position;
-  VecX goal_velocity;             // empty means zero
-  double velocity_scale = 1;      // (0, 1], scales every velocity limit
-  double acceleration_scale = 1;  // (0, 1], scales every acceleration limit
+  VecX goal_velocity;  // empty means zero
+
+  // In (0, 1]; they scale every velocity and acceleration limit. A motion that starts at rest
+  // stays within the scaled limits, unless goal_velocity is itself faster. If the arm is already
+  // moving, a plan may exceed them where it has to, but never the full limits. Planning can also
+  // fail then; try again with a scale of 1.
+  double velocity_scale = 1;
+  double acceleration_scale = 1;
 };
 
 enum class PlanStatus {
@@ -71,11 +79,16 @@ struct Validation {
   bool collision_free = false;
   bool within_limits = false;
   bool ok() const { return collision_free && within_limits; }
-  double min_distance = kInf;  // smallest distance seen
-  int closest_pair = -1;
 
-  // Peak |value| / limit per dof; 0 where the dof has no such limit.
-  VecX position_violation;  // absolute amount outside the range
+  // The pair of shapes that came nearest to its margin (in validate(), nearest to contact), and
+  // the distance between them then, in m. If no pair came within 5 cm of that, this is one of the
+  // nearer pairs, not always the nearest.
+  int closest_pair = -1;
+  double min_distance = kInf;
+
+  VecX position_violation;  // m or rad outside the range
+
+  // Peak |value| / limit per joint; 0 where the joint has no such limit.
   VecX velocity, acceleration, jerk, voltage, stator_current, supply_current;
   std::string message;  // first problem found, empty if ok
 };
@@ -84,7 +97,7 @@ struct PlanResult {
   PlanStatus status = PlanStatus::NoSolution;
   std::string message;    // on failure, why, for showing to a person
   Trajectory trajectory;  // only set on Success
-  Validation validation;
+  Validation validation;  // only set on Success
   double solve_time = 0;  // seconds
   int iterations = 0;
   int seeds = 0;
@@ -107,6 +120,10 @@ class Planner {
   const PlannerOptions& options() const { return options_; }
 
   PlanResult plan(const PlanRequest& request) const;
+
+  /// Checks a trajectory against every limit, and for contact. Unlike plan(), it does not
+  /// require the collision margins. A motion that leaves a joint's range fails without being
+  /// checked for contact, so its collision_free is false.
   Validation validate(const Trajectory& trajectory) const;
 
  private:

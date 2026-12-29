@@ -1,13 +1,9 @@
-# Only the JDK headers are needed, so cross builds can use the host's JDK.
-set(SWOOP_JAVA_HOME "$ENV{JAVA_HOME}" CACHE PATH "JDK providing jni.h")
-if(NOT EXISTS "${SWOOP_JAVA_HOME}/include/jni.h")
+include(${PROJECT_SOURCE_DIR}/cmake/jni.cmake)
+if(NOT TARGET swoop_jni_headers)
   message(FATAL_ERROR "jni.h not found; set JAVA_HOME or -DSWOOP_JAVA_HOME=<jdk>")
 endif()
 add_library(swoop_jni SHARED jni.cpp)
-target_link_libraries(swoop_jni PRIVATE swoop)
-file(GLOB _jni_md ${SWOOP_JAVA_HOME}/include/*/jni_md.h)
-get_filename_component(_jni_md_dir "${_jni_md}" DIRECTORY)
-target_include_directories(swoop_jni SYSTEM PRIVATE ${SWOOP_JAVA_HOME}/include ${_jni_md_dir})
+target_link_libraries(swoop_jni PRIVATE swoop swoop_jni_headers)
 set_target_properties(swoop_jni PROPERTIES CXX_VISIBILITY_PRESET hidden)
 if(UNIX AND NOT APPLE)
   target_link_options(swoop_jni PRIVATE -Wl,--exclude-libs,ALL -Wl,--no-undefined -s

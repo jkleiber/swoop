@@ -68,6 +68,8 @@ public final class TrajectoryPlanner implements AutoCloseable {
               request.goalVelocity(),
               request.velocityScale(),
               request.accelerationScale());
+
+      // Only a success has a trajectory. Status 0 is SUCCESS.
       Optional<Trajectory> trajectory =
           r.status == 0
               ? Optional.of(new Trajectory(r.controlPoints, jointNames.size(), r.dt))
@@ -93,6 +95,7 @@ public final class TrajectoryPlanner implements AutoCloseable {
   public List<Contact> contacts(double... position) {
     lock.readLock().lock();
     try {
+      // The result alternates between pair number and distance.
       double[] raw = Native.contacts(openHandle(), position);
       List<Contact> out = new ArrayList<>();
       for (int i = 0; i < raw.length; i += 2) {

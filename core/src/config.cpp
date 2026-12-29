@@ -23,10 +23,12 @@ using nlohmann::json;
 class Node {
  public:
   Node(const json& j, std::string path, std::initializer_list<const char*> allowed)
-      : j_(j), path_(std::move(path)) {
+      : j_(j),
+        path_(std::move(path)) {
     if (!j.is_object()) {
       fail(path_, "expected an object");
     }
+
     const std::set<std::string> ok(allowed.begin(), allowed.end());
     for (const auto& [key, _] : j.items()) {
       if (!ok.count(key)) {
@@ -34,6 +36,8 @@ class Node {
       }
     }
   }
+
+  // has(): is the field present. at(): its full path, for error messages.
   bool has(const char* k) const { return j_.contains(k); }
   std::string at(const char* k) const { return path_ + "." + k; }
   const std::string& path() const { return path_; }
@@ -43,6 +47,8 @@ class Node {
     }
     return j_.at(k);
   }
+
+  // Typed getters. They fail with the field's path if the type is wrong.
   double num(const char* k) const { return number(raw(k), at(k)); }
   double num(const char* k, double fallback) const { return has(k) ? num(k) : fallback; }
   std::string str(const char* k) const { return string(raw(k), at(k)); }
@@ -106,6 +112,7 @@ std::vector<Shape> parseShapes(const json& j, const std::string& path) {
     if (!names.insert(name).second) {
       fail(at, "duplicate shape name '" + name + "'");
     }
+
     if (type == "sphere") {
       out.push_back(Shape::sphere(name, n.vec3("center", Vec3::Zero()), n.num("radius")));
     } else if (type == "capsule") {
@@ -146,16 +153,23 @@ Motor parseMotor(const json& j, const std::string& path) {
                {"type", "stall_torque", "stall_current", "free_current", "free_speed",
                 "nominal_voltage", "count", "gear_ratio", "drum_radius", "efficiency",
                 "rotor_inertia", "bus_voltage", "max_voltage", "stator_current", "supply_current"});
+
+  // A preset replaces the datasheet fields, so those are not read when "type" is given.
   double torque, stall, free, speed, volts;
   if (n.has("type")) {
     const auto it = motorPresets().find(n.str("type"));
     if (it == motorPresets().end()) {
       std::string known;
       for (const auto& [k, _] : motorPresets()) {
-        known += (known.empty() ? "" : ", ") + k;
+        if (!known.empty()) {
+          known += ", ";
+        }
+        known += k;
       }
       fail(n.at("type"), "unknown motor '" + n.str("type") + "' (known: " + known + ")");
     }
+
+    // Presets are 12 V values, with the speed in rpm.
     const MotorPreset& p = it->second;
     torque = p.stall_torque;
     stall = p.stall_current;
@@ -169,15 +183,19 @@ Motor parseMotor(const json& j, const std::string& path) {
     speed = n.num("free_speed");
     volts = n.num("nominal_voltage", 12);
   }
+
   Motor m;
   m.kt = torque / stall;
   m.resistance = volts / stall;
   m.kv = speed / (volts - m.resistance * free);
+
   const double count = n.num("count", 1);
   m.count = static_cast<int>(count);
   if (m.count != count || m.count < 1) {
     fail(n.at("count"), "expected a positive integer");
   }
+
+  // Gearing in motor radians per joint unit. A drum radius converts it to metres.
   m.gearing = n.num("gear_ratio", 1);
   if (n.has("drum_radius")) {
     if (n.num("drum_radius") <= 0) {
@@ -185,6 +203,7 @@ Motor parseMotor(const json& j, const std::string& path) {
     }
     m.gearing /= n.num("drum_radius");
   }
+
   m.efficiency = n.num("efficiency", 1);
   m.rotor_inertia = n.num("rotor_inertia", 0);
   m.bus_voltage = n.num("bus_voltage", 12);
@@ -198,12 +217,18 @@ Mat3 parseInertia(const json& j, const std::string& path) {
   if (!j.is_array() || (j.size() != 3 && j.size() != 6)) {
     fail(path, "expected [ixx, iyy, izz] or [ixx, iyy, izz, ixy, ixz, iyz]");
   }
+
+  // With 3 values, the products of inertia are zero.
   double v[6] = {};
   for (size_t i = 0; i < j.size(); ++i) {
     v[i] = Node::number(j[i], path);
   }
+
+  // A real body cannot have a negative principal moment of inertia.
   Mat3 I;
-  I << v[0], v[3], v[4], v[3], v[1], v[5], v[4], v[5], v[2];
+  I << v[0], v[3], v[4],
+      v[3], v[1], v[5],
+      v[4], v[5], v[2];
   if (Eigen::SelfAdjointEigenSolver<Mat3>(I).eigenvalues().minCoeff() < -1e-12) {
     fail(path, "inertia must be positive semi-definite");
   }
@@ -217,6 +242,7 @@ void parseStages(const json& list, RobotModel& model) {
     const Node n(list[i], path,
                  {"name", "type", "parent", "origin", "axis", "limits", "motor", "follow", "mass",
                   "com", "inertia", "collision", "visual"});
+
     Stage s;
     s.name = n.str("name");
     if (s.name == "base" || s.name == "world" || s.name.find('/') != std::string::npos) {
@@ -225,6 +251,7 @@ void parseStages(const json& list, RobotModel& model) {
     if (index.count(s.name)) {
       fail(n.at("name"), "duplicate stage name '" + s.name + "'");
     }
+
     const std::string type = n.str("type");
     if (type == "linear") {
       s.type = JointType::Linear;
@@ -234,6 +261,7 @@ void parseStages(const json& list, RobotModel& model) {
       fail(n.at("type"), "expected 'linear' or 'rotational'");
     }
 
+    // Set the parent: the previous stage, or the one named.
     auto stageNamed = [&](const std::string& name, const std::string& where) {
       const auto it = index.find(name);
       if (it == index.end()) {
@@ -243,8 +271,14 @@ void parseStages(const json& list, RobotModel& model) {
     };
     s.parent = static_cast<int>(i) - 1;
     if (n.has("parent")) {
-      s.parent = n.str("parent") == "base" ? -1 : stageNamed(n.str("parent"), n.at("parent"));
+      const std::string parent = n.str("parent");
+      if (parent == "base") {
+        s.parent = -1;
+      } else {
+        s.parent = stageNamed(parent, n.at("parent"));
+      }
     }
+
     s.origin = n.pose("origin");
     s.axis = n.vec3("axis");
     s.mass = n.num("mass", 0);
@@ -260,8 +294,11 @@ void parseStages(const json& list, RobotModel& model) {
       if (n.has("limits") || n.has("motor")) {
         fail(path, "a stage with 'follow' cannot have its own limits or motor");
       }
+
       const Node f(n.raw("follow"), n.at("follow"), {"stage", "ratio", "offset"});
       const Stage& leader = model.stages[stageNamed(f.str("stage"), f.at("stage"))];
+
+      // Express this stage in terms of the leader's joint.
       const double ratio = f.num("ratio", 1);
       s.dof = leader.dof;
       s.ratio = ratio * leader.ratio;
@@ -269,10 +306,12 @@ void parseStages(const json& list, RobotModel& model) {
     } else {
       const Node l(n.raw("limits"), n.at("limits"),
                    {"position", "velocity", "acceleration", "jerk"});
+
       const json& range = l.raw("position");
       if (!range.is_array() || range.size() != 2) {
         fail(l.at("position"), "expected [min, max]");
       }
+
       Dof d;
       d.name = s.name;
       d.limits.lower = Node::number(range[0], l.at("position"));
@@ -280,12 +319,14 @@ void parseStages(const json& list, RobotModel& model) {
       d.limits.velocity = l.num("velocity");
       d.limits.acceleration = l.num("acceleration");
       d.limits.jerk = l.num("jerk", kInf);
+
       if (n.has("motor")) {
         d.motor = parseMotor(n.raw("motor"), n.at("motor"));
       }
       s.dof = model.numDofs();
       model.dofs.push_back(d);
     }
+
     index[s.name] = static_cast<int>(i);
     model.stages.push_back(std::move(s));
   }
@@ -298,7 +339,8 @@ struct ShapeId {
 
 void parseCollision(const json& root, RobotModel& model) {
   static const json empty = json::object();
-  const Node n(root.contains("collision") ? root["collision"] : empty, "collision",
+  const json& section = root.contains("collision") ? root["collision"] : empty;
+  const Node n(section, "collision",
                {"margin", "default", "ignore", "pairs"});
   const double margin = n.num("margin", 0.01);
   const std::string mode = n.str("default", "all");
@@ -318,14 +360,18 @@ void parseCollision(const json& root, RobotModel& model) {
 
   // A selector is "stage", "stage/shape", "base[/shape]" or "world[/obstacle]".
   auto select = [&](const json& j, const std::string& path) {
+    // Split "body/shape". Without a slash it means every shape.
     const std::string text = Node::string(j, path);
     const auto slash = text.find('/');
     const std::string body = text.substr(0, slash);
+    const bool whole_body = slash == std::string::npos;
+    const std::string shape = whole_body ? "" : text.substr(slash + 1);
+
     std::vector<ShapeId> out;
     for (const ShapeId& id : ids) {
       const std::string owner = isWorld(id) ? "world" : model.bodyName(id.body);
-      if (owner == body && (slash == std::string::npos ||
-                            model.shapesOf(id.body)[id.shape].name == text.substr(slash + 1))) {
+      const std::string& name = model.shapesOf(id.body)[id.shape].name;
+      if (owner == body && (whole_body || name == shape)) {
         out.push_back(id);
       }
     }
@@ -334,8 +380,16 @@ void parseCollision(const json& root, RobotModel& model) {
     }
     return out;
   };
-  auto ordered = [](ShapeId a, ShapeId b) { return a < b ? std::pair{a, b} : std::pair{b, a}; };
 
+  // Sort the two ids, so (a, b) and (b, a) are the same key.
+  auto ordered = [](ShapeId a, ShapeId b) {
+    if (b < a) {
+      std::swap(a, b);
+    }
+    return std::pair{a, b};
+  };
+
+  // "all": start with every pair on different bodies. "none": start empty.
   std::map<std::pair<ShapeId, ShapeId>, double> pairs;
   if (mode == "all") {
     // Stages joined by a joint are included: they can fold into each other.
@@ -348,6 +402,7 @@ void parseCollision(const json& root, RobotModel& model) {
       }
     }
   }
+
   if (n.has("ignore")) {
     const json list = array(n.raw("ignore"), n.at("ignore"));
     for (size_t i = 0; i < list.size(); ++i) {
@@ -355,6 +410,8 @@ void parseCollision(const json& root, RobotModel& model) {
       if (!list[i].is_array() || list[i].size() != 2) {
         fail(at, "expected a pair of names");
       }
+
+      // Erase every combination of the shapes matched by the two names.
       for (const ShapeId& a : select(list[i][0], at)) {
         for (const ShapeId& b : select(list[i][1], at)) {
           pairs.erase(ordered(a, b));
@@ -362,6 +419,8 @@ void parseCollision(const json& root, RobotModel& model) {
       }
     }
   }
+
+  // Add the listed pairs, or replace their margin.
   if (n.has("pairs")) {
     const json list = array(n.raw("pairs"), n.at("pairs"));
     for (size_t i = 0; i < list.size(); ++i) {
@@ -376,9 +435,10 @@ void parseCollision(const json& root, RobotModel& model) {
       }
     }
   }
-  for (const auto& [key, m] : pairs) {
-    model.pairs.push_back(
-        {key.first.body, key.first.shape, key.second.body, key.second.shape, m});
+
+  for (const auto& [key, pair_margin] : pairs) {
+    const auto& [a, b] = key;
+    model.pairs.push_back({a.body, a.shape, b.body, b.shape, pair_margin});
   }
 }
 
@@ -416,9 +476,12 @@ Config parseConfig(const std::string& text) {
   }
   const Node n(root, "config",
                {"name", "gravity", "base", "obstacles", "stages", "collision", "planner"});
+
   Config c;
   c.model.name = n.str("name", "robot");
   c.model.gravity = n.vec3("gravity", c.model.gravity);
+
+  // Neither the base nor the obstacles move, so both are stored on body 0.
   if (n.has("base")) {
     const Node b(n.raw("base"), "base", {"collision", "visual"});
     if (b.has("collision")) {
@@ -431,11 +494,14 @@ Config parseConfig(const std::string& text) {
       c.model.base_shapes.push_back(std::move(s));
     }
   }
+
   parseStages(n.raw("stages"), c.model);
   parseCollision(root, c.model);
   if (n.has("planner")) {
     c.options = parseOptions(n.raw("planner"));
   }
+
+  // Validate the model and precompute its pair rates.
   c.model.finalize();
   return c;
 }

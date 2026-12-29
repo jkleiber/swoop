@@ -75,9 +75,11 @@ final class Native {
       System.load(Path.of(explicit).toAbsolutePath().toString());
       return;
     }
+
     String file = System.mapLibraryName("trajopt_jni");
     String resource = "/native/" + platform() + "/" + file;
     try (InputStream in = Native.class.getResourceAsStream(resource)) {
+      // Not in the jar: try the system's library path.
       if (in == null) {
         try {
           System.loadLibrary("trajopt_jni");
@@ -87,6 +89,8 @@ final class Native {
               "no trajopt native library for " + platform() + " in the jar or on java.library.path");
         }
       }
+
+      // A library can only be loaded from a real file, so copy it out.
       Path dir = Files.createTempDirectory("trajopt");
       Path target = dir.resolve(file);
       target.toFile().deleteOnExit();
@@ -101,7 +105,13 @@ final class Native {
   static String platform() {
     String os = System.getProperty("os.name").toLowerCase(Locale.ROOT);
     String arch = System.getProperty("os.arch").toLowerCase(Locale.ROOT);
-    String osName = os.contains("win") ? "windows" : os.contains("mac") ? "macos" : "linux";
+
+    String osName = "linux";
+    if (os.contains("win")) {
+      osName = "windows";
+    } else if (os.contains("mac")) {
+      osName = "macos";
+    }
     String archName =
         switch (arch) {
           case "amd64", "x86_64" -> "x86_64";

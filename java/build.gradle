@@ -29,7 +29,12 @@ def repo = projectDir.parentFile
 def nativeOut = layout.buildDirectory.dir('native')
 
 def os = System.getProperty('os.name').toLowerCase()
-def hostOs = os.contains('win') ? 'windows' : os.contains('mac') ? 'macos' : 'linux'
+def hostOs = 'linux'
+if (os.contains('win')) {
+    hostOs = 'windows'
+} else if (os.contains('mac')) {
+    hostOs = 'macos'
+}
 def hostArch = [amd64: 'x86_64', x86_64: 'x86_64', aarch64: 'arm64', arm64: 'arm64']
         .getOrDefault(System.getProperty('os.arch'), System.getProperty('os.arch'))
 
@@ -40,9 +45,12 @@ if (hostOs != 'windows' && !platforms.containsKey('linux-arm64')) {
     def wpilib = new File(System.getProperty('user.home'), 'wpilib')
             .with { it.listFiles()?.toList() ?: [] }
             .sort { it.name }.reverse().collect { new File(it, 'systemcore/bin') }
+
+    // Search the PATH first, then the WPILib folders.
     def dirs = System.getenv('PATH').split(File.pathSeparator).collect { new File(it) } + wpilib
     def find = { pattern -> dirs.findResult { d -> d.listFiles()?.find { it.name ==~ pattern && it.canExecute() } } }
     def compiler = find(/aarch64-systemcore\d+-linux-gnu-g\+\+/) ?: find(/aarch64-linux-gnu-g\+\+/)
+
     if (compiler) {
         platforms['linux-arm64'] = [
             "-DCMAKE_TOOLCHAIN_FILE=${repo}/cmake/linux-arm64.toolchain.cmake",
@@ -59,6 +67,8 @@ platforms.each { platform, extraArgs ->
         // CMake cannot switch compilers in an existing build folder, so start again.
         def stamp = new File(buildDir, 'configured-with.txt')
         def wanted = extraArgs.join('\n')
+
+        // Delete the build folder if the compiler arguments changed since the last configure.
         doFirst {
             if (buildDir.exists() && (!stamp.exists() || stamp.text != wanted)) {
                 buildDir.deleteDir()
@@ -66,6 +76,7 @@ platforms.each { platform, extraArgs ->
             buildDir.mkdirs()
             stamp.text = wanted
         }
+
         commandLine(['cmake', '-S', repo, '-B', buildDir, '-DCMAKE_BUILD_TYPE=Release',
                      '-DTRAJOPT_BUILD_TESTS=OFF', '-DTRAJOPT_BUILD_JNI=ON',
                      "-DTRAJOPT_JAVA_HOME=${System.getProperty('java.home')}"] + extraArgs)

@@ -31,12 +31,15 @@ const browser = await puppeteer.launch({
 });
 
 try {
+  // Open a page. readConfig() parses JSON with comments.
   const page = await browser.newPage();
   await page.setViewport({ width: 1390, height: 800 });
   page.setDefaultTimeout(15000);
   await page.evaluateOnNewDocument(() => {
     window.readConfig = (text) => JSON.parse(text.replace(/("(?:\\.|[^"\\])*")|\/\/[^\n]*|\/\*[\s\S]*?\*\//g, '$1'));
   });
+
+  // Collect browser errors, which are checked at the end.
   const problems = [];
   page.on('pageerror', (e) => problems.push(String(e)));
   page.on('console', (m) => m.type() === 'error' && problems.push(m.text()));
@@ -45,6 +48,7 @@ try {
   const text = (selector) => page.$eval(selector, (e) => e.textContent);
   const config = () => page.$eval('#config', (e) => readConfig(e.value));
   const errorText = () => page.$eval('#error', (e) => (e.hidden ? '' : e.textContent));
+
   const setSlider = (selector, value) =>
     page.$eval(
       selector,
@@ -59,6 +63,7 @@ try {
       await setSlider(`#joints .slider:nth-child(${i + 1}) input`, v);
     }
   };
+
   const drop = (files) =>
     page.evaluate(
       async (list) => {
@@ -86,15 +91,18 @@ try {
   // Selecting a part in the panel lights it up in the 3D view.
   const highlighted = async () => {
     await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+
     const png = await page.screenshot({ encoding: 'base64', clip: { x: 460, y: 0, width: 930, height: 800 } });
     return page.evaluate(async (data) => {
       const image = await createImageBitmap(await (await fetch(`data:image/png;base64,${data}`)).blob());
       const context = new OffscreenCanvas(image.width, image.height).getContext('2d');
       context.drawImage(image, 0, 0);
       const { data: p } = context.getImageData(0, 0, image.width, image.height);
-      let count = 0,
-        x = 0,
-        y = 0;
+
+      // Count pixels in the cyan highlight colour, and average their positions.
+      let count = 0;
+      let x = 0;
+      let y = 0;
       for (let i = 0; i < p.length; i += 4) {
         if (p[i + 1] - p[i] > 90 && p[i + 2] - p[i] > 90) {
           count++;
@@ -105,6 +113,8 @@ try {
       return { count, x: x / count, y: y / count };
     }, png);
   };
+
+  // Click each part: it must be highlighted, at a different place each time.
   const names = await page.$$('.part .card-name');
   assert((await highlighted()).count < 50, 'nothing highlighted at first');
   const spots = [];
@@ -118,6 +128,7 @@ try {
   assert(new Set(spots.map((s) => `${Math.round(s.x)},${Math.round(s.y)}`)).size === names.length, 'each part lights up its own place');
   await names.at(-1).click();
   assert((await highlighted()).count < 50, 'clicking again clears it');
+
   // Editing a part selects it, and the selection outlives the rebuilt panel.
   await page.$eval('.part input', (e) => {
     e.focus();
@@ -138,12 +149,15 @@ try {
   const original = readFileSync(new URL('elevator_arm.json', robots), 'utf8');
   const status = (pattern) => page.waitForFunction((p) => new RegExp(p).test(document.getElementById('save').textContent), {}, pattern);
   const button = async (label) => page.$$eval('#save button', (l, t) => l.find((b) => b.textContent === t).click(), label);
+
   await status('^Saved to .*/elevator_arm\\.json');
   writeFileSync(path, original);
   await page.reload();
   await page.waitForSelector('body[data-ready]');
   await page.click('#blank-box');
   await status('^Saved to');
+
+  // Only two lines may differ: the box and the comma before it.
   const lines = original.split('\n');
   assert.deepEqual(
     disk()
@@ -153,6 +167,8 @@ try {
     'the new box, and a comma on the line before',
   );
   assert.match(disk(), /\/\/ Two-stage cascade elevator/, 'comments are kept');
+
+  // The box must still be there after a reload.
   await page.reload();
   await page.waitForSelector('body[data-ready]');
   assert(await page.$('[aria-label="Remove box"]'), 'the box is still there after a reload');
@@ -160,12 +176,16 @@ try {
   // A file changed by something else is not overwritten without asking.
   const outside = disk().replace('"Elevator arm"', '"Edited elsewhere"');
   writeFileSync(path, outside);
+
+  // "Overwrite it" must write this page's version.
   await page.click('[aria-label="Remove box"]');
   await status('changed outside this page');
   assert.equal(disk(), outside);
   await button('Overwrite it');
   await status('^Saved to');
   assert.equal(disk(), original, 'removing the box restores the file exactly');
+
+  // "Load the file" must load the version on disk.
   writeFileSync(path, outside);
   await page.click('#blank-box');
   await status('changed outside this page');
@@ -185,16 +205,19 @@ try {
   }
   assert.deepEqual(await sections(), Array(7).fill(false));
   await shot('1-collapsed');
+
   // Browsers report the change a moment later.
   await page.waitForFunction(() => Object.entries(localStorage).filter(([k, v]) => k.startsWith('section:') && v === 'closed').length >= 6);
   await page.reload();
   await page.waitForSelector('body[data-ready]');
   assert.deepEqual(await sections(), Array(7).fill(false));
+
   // Adding a box opens its section to show it.
   await page.$eval('#blank-box', (e) => e.click());
   assert.deepEqual(await sections(), [false, false, false, false, true, false, false]);
   await page.click('.shape.selected .remove');
   await status('^Saved to');
+
   for (const [i, s] of (await page.$$('.section > summary')).entries()) {
     if (i !== 4 && i !== 6) {
       await s.click();
@@ -211,6 +234,8 @@ try {
   };
   const shown = (label) => page.$eval(`[aria-label="${label}"]`, (e) => Number(e.value));
   const stored = async () => (await config()).stages.find((s) => s.name === 'shoulder').limits;
+
+  // Change the minimum position. The goal slider's range must change too.
   assert.equal((await page.$$('#limits input')).length, 12, 'three driven joints; the carriage follows');
   assert.equal(await shown('shoulder max'), 257.831);
   const unlimited = disk();
@@ -220,6 +245,8 @@ try {
   assert.equal(await page.evaluate(() => document.activeElement.ariaLabel), 'shoulder max', 'Tab carries on');
   await status('^Saved to');
   assert.match(disk(), /"position": \[-2\.199115, 4\.5\], "velocity": 6\.0/);
+
+  // Change a speed limit, and a limit in metres.
   await enter('shoulder speed', 180);
   await page.waitForFunction(() => readConfig(document.getElementById('config').value).stages[2].limits.velocity === 3.141593);
   await enter('elevator max', 0.5);
@@ -232,13 +259,18 @@ try {
   near(await sliders(), [0.45, (-102 * Math.PI) / 180, 0], 'sliders follow typed goals');
   assert.equal(await shown('shoulder goal'), -102);
   await shot('1-limits');
+
   await page.click('#plan');
   assert.match(await text('#status'), /s move, planned in/);
+
+  // Refuse 300°, but accept 257.83°, the limit as displayed.
   await enter('shoulder goal', 300);
   assert.match(await errorText(), /shoulder goes from -126\.0° to 257\.8°/);
   assert.equal(await shown('shoulder goal'), -102, 'a goal out of range is refused');
   await enter('shoulder goal', 257.83);
   assert.equal(await errorText(), '');
+
+  // Moving the slider must update the number box.
   await setSlider('[aria-label="shoulder goal slider"]', 1);
   assert.equal(await shown('shoulder goal'), 57.296, 'the box follows the slider');
 
@@ -254,6 +286,7 @@ try {
   await page.waitForFunction(() => !document.getElementById('error').hidden);
   assert.equal(await shown('shoulder min'), -126);
   assert.equal((await stored()).position[0], -2.199115);
+
   await page.$eval(
     '#config',
     (e, v) => {
@@ -275,6 +308,7 @@ try {
   });
   assert.match(await errorText(), /axes: unknown field/);
   assert.equal(disk(), beforeMistake);
+
   await page.$eval(
     '#config',
     (e, v) => {
@@ -283,6 +317,8 @@ try {
     },
     valid,
   );
+
+  // PUT requests with a wrong origin, bad JSON or an unknown file must be refused.
   const url = `${server.resolvedUrls.local[0]}robots/`;
   const put = (name, origin, text) =>
     fetch(url + name, {
@@ -305,12 +341,15 @@ try {
   await page.click('#blank-box');
   assert.match(await errorText(), /Correct the configuration first/);
   assert.equal(readFileSync(`${folder}/six_axis.json`, 'utf8'), broken);
+
+  // Fix the mistake in the editor. It must save.
   await page.$eval('#config', (e) => {
     e.value = e.value.replace('"stagez"', '"stages"');
     document.getElementById('apply').click();
   });
   await status('^Saved to .*/six_axis\\.json');
   assert.match(readFileSync(`${folder}/six_axis.json`, 'utf8'), /"stages"/);
+
   await page.select('#example', 'elevator_arm.json');
   await page.waitForFunction(() => document.querySelectorAll('.part').length === 5);
 
@@ -351,6 +390,8 @@ try {
       time,
       q,
     );
+
+  // Replan at 40% of a move. The velocity must not change.
   const moved = await retarget(0.4, 0.2, 0.3, 0.5);
   assert.match(moved.status, /s move, planned in/);
   assert(
@@ -358,6 +399,8 @@ try {
     'arm is moving when retargeted',
   );
   near(moved.after, moved.before, 'velocity across a replan');
+
+  // Refuse a colliding goal during playback. The motion must continue.
   await page.click('#play');
   assert.match((await retarget(null, 0, -1.4, 0)).status, /No feasible trajectory/);
   assert.match(await text('#infeasible'), /collide at the goal\. Finishing the previous move/);
@@ -402,8 +445,12 @@ try {
   );
   assert.match(await text('#infeasible'), /collide at the goal\. The arm has not moved/);
   await shot('3-collision');
+
+  // Setting a new goal must hide the failure message.
   await goal(0.1, 1, 0);
   assert(await page.$eval('#infeasible', (e) => e.hidden), 'a new goal clears it');
+
+  // Click "Ignore pair". It must add one ignore rule.
   await goal(0.0, -1.4, 0);
   const ignoredBefore = (await config().catch(() => null))?.collision.ignore.length ?? 1;
   await page.click('#contacts button');
@@ -412,10 +459,14 @@ try {
   // Ignored pairs are listed, highlight their shapes, and can be checked again.
   const ignored = () => page.$$eval('#ignored .card-name', (l) => l.map((e) => e.textContent));
   assert.deepEqual(await ignored(), ['base and elevator', 'base/chassis and shoulder/tube']);
+
+  // Selecting a rule must highlight both shapes.
   await page.click('#ignored .card:nth-child(2) .card-name');
   assert((await highlighted()).count > 300, 'both shapes light up');
   await shot('3-ignored');
   assert(!(await text('#contacts')).includes('base/chassis'));
+
+  // After removing a rule, the pair must be reported again.
   assert.equal(await text('#ignored .card:nth-child(2) .small'), 'Remove');
   await page.click('#ignored .card:nth-child(2) .small');
   assert.deepEqual(await ignored(), ['base and elevator']);
@@ -423,10 +474,12 @@ try {
   await page.click('#ignored .card:nth-child(1) .small');
   assert.match(await text('#ignored'), /None/, 'joined stages are not ignored by themselves');
   assert.deepEqual((await config()).collision.ignore, []);
+
   // Folding the wrist back onto the arm is a collision, though a joint connects them.
   await goal(0.6, 1.2, 2.4);
   assert.match(await text('#contacts'), /At the goal: shoulder\/tube and wrist\/gripper overlap/);
   await goal(0, -1.4, 0);
+
   // With "default": "none", whatever is not listed is shown as unchecked.
   await page.$eval('#config', (e) => {
     const c = readConfig(e.value);
@@ -436,6 +489,7 @@ try {
   });
   assert((await ignored()).includes('base and shoulder'));
   assert(!(await ignored()).includes('shoulder and wrist'), 'listed under "pairs"');
+
   await page.$eval('#config', (e) => {
     const c = readConfig(e.value);
     c.collision.default = 'all';
@@ -456,11 +510,13 @@ try {
     await page.keyboard.type(String(value));
     await page.keyboard.press('Tab');
   };
+
   const shapesBefore = (await page.$$('.shape')).length;
   await (await (await page.waitForSelector(partRow('arm.stl'))).$('button.small')).click();
   assert.equal((await page.$$('.shape')).length, shapesBefore + 1);
   assert.equal(await text('.shape.selected .card-name'), 'shoulder: arm', 'a new box is selected');
   assert((await highlighted()).count > 300, 'and highlighted');
+
   await type('size mm x', 300);
   await edited('c.stages[2].collision[1].size[0] === 0.3');
   assert.equal(await page.evaluate(() => document.activeElement.ariaLabel), 'size mm y', 'Tab carries on to the next box');
@@ -476,6 +532,8 @@ try {
     e.value = JSON.stringify(c);
     document.getElementById('apply').click();
   });
+
+  // Renaming the shape must rename it in both rules.
   const rulesBefore = (await config()).collision;
   await type('Name', 'cover');
   await edited('c.stages[2].collision[1].name === "cover"');
@@ -487,11 +545,17 @@ try {
   const placed = (await config()).stages[2].collision[1];
   await page.select(field('Moves with'), '4');
   assert.equal(await text('.shape.selected .card-name'), 'wrist: cover');
+
   // The wrist joint is 0.55 m along the shoulder link and turned -0.8 rad about -Y.
-  const [px, py, pz] = [placed.origin.xyz[0] - 0.55, placed.origin.xyz[1], placed.origin.xyz[2]];
-  const [cw, sw] = [Math.cos(-0.8), Math.sin(-0.8)];
-  near((await config()).stages[3].collision.at(-1).origin.xyz, [cw * px + sw * pz, py, -sw * px + cw * pz], 'position on the wrist');
+  const [x, y, z] = placed.origin.xyz;
+  const fromWrist = x - 0.55;
+  const cos = Math.cos(-0.8);
+  const sin = Math.sin(-0.8);
+  const expected = [cos * fromWrist + sin * z, y, -sin * fromWrist + cos * z];
+  near((await config()).stages[3].collision.at(-1).origin.xyz, expected, 'position on the wrist');
   assert.deepEqual((await config()).collision.ignore.at(-1), ['wrist/cover', 'world/floor']);
+
+  // Moving it back must restore its position and rotation.
   await page.select(field('Moves with'), '3');
   const back = (await config()).stages[2].collision[1];
   near(back.origin.xyz, placed.origin.xyz, 'position after moving there and back');
@@ -503,12 +567,14 @@ try {
   await page.waitForFunction(() => /duplicate shape name/.test(document.getElementById('error').textContent));
   assert.equal(await page.$eval(field('Name'), (e) => e.value), 'cover');
 
+  // Removing the shape must remove its two rules.
   await page.click('.shape.selected .remove');
   assert.equal((await page.$$('.shape')).length, shapesBefore);
   rules = (await config()).collision;
   assert.equal(rules.ignore.length, rulesBefore.ignore.length - 1);
   assert.equal(rules.pairs.length, rulesBefore.pairs.length - 1);
   assert.equal(await errorText(), '');
+
   // The last shape on a stage takes the rules for the whole stage with it.
   await page.click('[aria-label="Remove top_bar"]');
   assert.equal(await errorText(), '');
@@ -520,6 +586,8 @@ try {
   await page.mouse.move(878, 368);
   assert((await highlighted()).count > 300, 'the piece is previewed');
   await shot('3-pick');
+
+  // Dragging must not add a box.
   await page.mouse.down();
   await page.mouse.move(960, 400);
   await page.mouse.up();
@@ -528,19 +596,27 @@ try {
   await page.mouse.move(878, 368);
   await page.mouse.up();
   assert.equal((await page.$$('.shape')).length, shapesBefore - 1, 'orbiting does not add a box');
+
+  // Clicking must add a box that matches the bar.
   await new Promise((r) => setTimeout(r, 300)); // orbit settles
   await page.mouse.click(878, 368);
   assert.equal(await text('.shape.selected .card-name'), 'base: base');
   const bar = (await config()).base.collision.at(-1);
   near(bar.size, [0.025, 0.44, 0.025], 'bar size');
   near(bar.origin.xyz, [-0.2, 0, 0.945], 'bar position');
+
+  // Type a name. The name box must already have the focus.
   await page.keyboard.type('top_bar'); // the name is ready to type over
   await page.keyboard.press('Tab');
   await edited('c.base.collision.at(-1).name === "top_bar"');
   await shot('3-picked');
+
+  // Escape must cancel picking.
   await page.click('#fit-piece');
   await page.keyboard.press('Escape');
   assert(await page.$eval('#fit-hint', (e) => e.hidden), 'Escape cancels');
+
+  // A blank box is 0.1 m wide, at the origin of the selected stage.
   await page.click('#blank-box'); // joins the selected shape's stage
   assert.deepEqual((await config()).base.collision.at(-1), { name: 'box', type: 'box', size: [0.1, 0.1, 0.1], origin: { xyz: [0, 0, 0] } });
   await page.click('.shape.selected .remove');
@@ -553,6 +629,7 @@ try {
   });
   await page.$eval('#apply', (e) => e.click());
   assert.match(await errorText(), /velocty: unknown field/);
+
   await page.$eval(
     '#config',
     (e, v) => {
@@ -575,6 +652,7 @@ try {
       ]),
     },
   ]);
+
   await choose('studio.gltf: Forearm', 'Moves with', '3');
   let visual = (await config()).stages[2].visual.at(-1);
   assert.deepEqual(visual, { mesh: 'studio.gltf', part: 'Forearm', frame: 'base' });
@@ -582,6 +660,8 @@ try {
   let box = (await config()).stages[2].collision.at(-1);
   near(box.size, [0.4, 0.06, 0.04], 'glTF part size');
   near(box.origin.xyz, [0.25, 0, 0], 'glTF part position in link frame');
+
+  // The second part of the same file goes on another stage.
   await choose('studio.gltf: Hand', 'Moves with', '4');
   await (await (await page.waitForSelector(partRow('studio.gltf: Hand'))).$('button.small')).click();
   near((await config()).stages[3].collision.at(-1).origin.xyz, [0.1, 0, 0], 'second part, wrist at (0.45, 0, 0.3)');
@@ -590,6 +670,7 @@ try {
   const step = new URL('../node_modules/occt-import-js/test/testfiles/cube-units/cube-in.step', import.meta.url);
   await drop([{ name: 'cube.step', data: readFileSync(step) }]);
   await page.waitForFunction(() => [...document.querySelectorAll('.part .card-name')].some((e) => e.textContent.startsWith('cube.step')), { timeout: 20000 });
+
   const cube = await page.$$eval('.part .card-name', (l) => l.map((e) => e.textContent).find((t) => t.startsWith('cube.step')));
   await choose(cube, 'Moves with', '4');
   await (await (await page.waitForSelector(partRow(cube))).$('button.small')).click();
@@ -601,6 +682,7 @@ try {
   await drop([{ name: 'broken.step', data: 'not a step file' }]);
   await page.waitForFunction(() => /broken\.step/.test(document.getElementById('error').textContent));
 
+  // Load the six-axis robot, plan a random move, and test a 390 px wide window.
   await page.select('#example', await page.$eval('#example option:nth-child(2)', (e) => e.value));
   await page.waitForFunction(() => document.querySelectorAll('#joints .slider').length === 6);
   await page.click('#random');
@@ -626,8 +708,16 @@ try {
 /** Boxes given in Z-up robot coordinates, written as Y-up glTF. */
 function gltf(parts) {
   const buffers = parts.map(({ size: [x, y, z] }) => {
-    const c = [...Array(8).keys()].map((k) => [k & 1 ? x / 2 : -x / 2, k & 2 ? y / 2 : -y / 2, k & 4 ? z / 2 : -z / 2]);
-    const position = Buffer.from(new Float32Array(c.flatMap(([a, b, d]) => [a, d, -b])).buffer);
+    // Bits 0, 1 and 2 of a corner's number choose its side in x, y and z.
+    const corners = [...Array(8).keys()].map((k) => {
+      const cx = k & 1 ? x / 2 : -x / 2;
+      const cy = k & 2 ? y / 2 : -y / 2;
+      const cz = k & 4 ? z / 2 : -z / 2;
+      return [cx, cy, cz];
+    });
+
+    // Vertices, then two triangles per face.
+    const position = Buffer.from(new Float32Array(corners.flatMap(([a, b, d]) => [a, d, -b])).buffer);
     const faces = [
       [0, 2, 3, 1],
       [4, 5, 7, 6],

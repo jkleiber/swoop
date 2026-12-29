@@ -7,7 +7,8 @@ import { patchJson } from '../src/patch.ts';
 const read = (name) => readFileSync(new URL(`../../core/tests/robots/${name}.json`, import.meta.url), 'utf8');
 /** Lines that differ, as [removed, added]. */
 const diff = (a, b) => {
-  const [x, y] = [a.split('\n'), b.split('\n')];
+  const x = a.split('\n');
+  const y = b.split('\n');
   return [x.filter((l) => !y.includes(l)), y.filter((l) => !x.includes(l))];
 };
 const edit = (text, f) => {
@@ -72,13 +73,21 @@ test('empty lists made along the way are not written', () => assert.equal(patchJ
 
 test('random edits always give the right content', () => {
   let seed = 7;
-  const random = (n) => (seed = (seed * 48271) % 2147483647) % n;
+  const random = (n) => {
+    seed = (seed * 48271) % 2147483647;
+    return seed % n;
+  };
   for (const source of [arm, read('six_axis'), arm.replaceAll('\n', '\r\n'), JSON.stringify(parse(arm)), JSON.stringify(parse(arm), null, 2)]) {
+    // Make many edits in a row, checking the content after each one.
     let text = source;
     for (let i = 0; i < 300; i++) {
       text = edit(text, (c) => {
         const bodies = [c.base, ...c.stages];
-        const list = (bodies[random(bodies.length)].collision ??= [structuredClone(box)]);
+        const body = bodies[random(bodies.length)];
+        body.collision ??= [structuredClone(box)];
+        const list = body.collision;
+
+        // Add, remove, change or move a random shape.
         const k = random(list.length + 1);
         const action = random(4);
         if (action === 0 || !list.length) {
@@ -95,6 +104,7 @@ test('random edits always give the right content', () => {
         }
       });
     }
+
     // Comments survive only if the layout was never thrown away.
     if (source === arm) {
       assert.match(text, /\/\/ Two-stage cascade elevator/);

@@ -58,14 +58,17 @@ struct Motor {
 };
 
 struct Limits {
-  double lower = 0, upper = 0;
+  double lower = 0;
+  double upper = 0;
   double velocity = 0;
   double acceleration = 0;
   double jerk = kInf;
 };
 
-enum class JointType { Linear,
-                       Rotational };
+enum class JointType {
+  Linear,
+  Rotational,
+};
 
 struct Stage {
   std::string name;
@@ -95,14 +98,17 @@ struct Dof {
 /// Two shapes that must stay at least `margin` apart.
 /// Body index 0 is the base (including world obstacles), i + 1 is stage i.
 struct CollisionPair {
-  int body_a = 0, shape_a = 0;
-  int body_b = 0, shape_b = 0;
+  int body_a = 0;
+  int shape_a = 0;
+  int body_b = 0;
+  int shape_b = 0;
   double margin = 0;
 };
 
 struct Distance {
   double value = kInf;  // signed; negative when penetrating
-  Vec3 point_a = Vec3::Zero(), point_b = Vec3::Zero();
+  Vec3 point_a = Vec3::Zero();
+  Vec3 point_b = Vec3::Zero();
   Vec3 normal = Vec3::UnitZ();  // unit vector from b towards a
 };
 
@@ -134,6 +140,7 @@ class RobotModel {
     return body == 0 ? base_shapes : stages[body - 1].shapes;
   }
   std::string bodyName(int body) const { return body == 0 ? "base" : stages[body - 1].name; }
+
   /// "stage/shape", "base/shape" or "world/shape", as used in configuration files.
   std::string shapeName(int body, int shape) const;
   std::string pairName(int pair) const;
@@ -146,6 +153,7 @@ class RobotModel {
   void inverseDynamics(const Kinematics& kin, const VecX& qd, const VecX& qdd, VecX& effort) const;
 
   Distance pairDistance(int pair, const Kinematics& kin, double cutoff = kInf) const;
+
   /// Gradient of pairDistance with respect to q (added into `grad`).
   void addDistanceGradient(int pair, const Kinematics& kin, const Distance& d, double scale,
                            VecX& grad) const;
@@ -157,6 +165,7 @@ class RobotModel {
     int pair;
     double distance;
   };
+
   /// Pairs closer than their margin (or `threshold` if given), closest first.
   std::vector<Contact> contacts(const VecX& q, std::optional<double> threshold = {}) const;
 

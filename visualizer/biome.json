@@ -4,5 +4,12 @@
   "formatter": { "indentStyle": "space", "lineWidth": 160 },
   "javascript": { "formatter": { "quoteStyle": "single" } },
   "assist": { "enabled": false },
-  "linter": { "rules": { "preset": "none", "style": { "useBlockStatements": "error" }, "complexity": { "noCommaOperator": "error" } } }
+  "linter": {
+    "rules": {
+      "preset": "none",
+      "style": { "useBlockStatements": "error", "noNestedTernary": "error", "useSingleVarDeclarator": "error" },
+      "suspicious": { "noAssignInExpressions": "error" },
+      "complexity": { "noCommaOperator": "error" }
+    }
+  }
 }

@@ -8,3 +8,5 @@ InsertBraces: true
 AllowShortIfStatementsOnASingleLine: Never
 AllowShortLoopsOnASingleLine: false
 AllowShortBlocksOnASingleLine: Never
+# One constructor initializer per line.
+PackConstructorInitializers: Never

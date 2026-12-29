@@ -14,7 +14,9 @@ struct State {
 class Trajectory {
  public:
   Trajectory() = default;
-  Trajectory(MatX control_points, double dt) : points_(std::move(control_points)), dt_(dt) {}
+  Trajectory(MatX control_points, double dt)
+      : points_(std::move(control_points)),
+        dt_(dt) {}
 
   bool empty() const { return points_.cols() < 4; }
   int segments() const { return empty() ? 0 : static_cast<int>(points_.cols()) - 3; }
@@ -43,6 +45,7 @@ struct PlannerOptions {
 struct PlanRequest {
   VecX start_position;
   VecX start_velocity;  // empty means zero
+
   // Empty means unknown: joints are taken to be braking just enough to stop
   // within their range, which is zero at rest and close to it with room to spare.
   VecX start_acceleration;
@@ -70,6 +73,7 @@ struct Validation {
   bool ok() const { return collision_free && within_limits; }
   double min_distance = kInf;  // smallest distance seen
   int closest_pair = -1;
+
   // Peak |value| / limit per dof; 0 where the dof has no such limit.
   VecX position_violation;  // absolute amount outside the range
   VecX velocity, acceleration, jerk, voltage, stator_current, supply_current;

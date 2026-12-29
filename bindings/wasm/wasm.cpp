@@ -36,7 +36,8 @@ void writeMatrix(const Pose& p, double* m) {  // column-major 4x4, as three.js e
 
 class WasmPlanner {
  public:
-  explicit WasmPlanner(Config c) : planner_(std::move(c.model), c.options) {}
+  explicit WasmPlanner(Config c)
+      : planner_(std::move(c.model), c.options) {}
 
   val joints() const {
     val out = val::array();
@@ -48,9 +49,12 @@ class WasmPlanner {
       j.set("maxVelocity", d.limits.velocity);
       out.call<void>("push", j);
     }
+
+    // Copy the joint type from the stage that has the joint's name.
     for (const Stage& s : model().stages) {
       if (model().dofs[s.dof].name == s.name) {
-        out[s.dof].set("type", std::string(s.type == JointType::Linear ? "linear" : "rotational"));
+        const std::string type = s.type == JointType::Linear ? "linear" : "rotational";
+        out[s.dof].set("type", type);
       }
     }
     return out;
@@ -90,6 +94,7 @@ class WasmPlanner {
     if (x.size() != model().numDofs()) {
       return val::null();
     }
+
     const Kinematics k = model().forward(x);
     std::vector<double> m(16 * k.bodies.size());
     for (size_t i = 0; i < k.bodies.size(); ++i) {
@@ -130,6 +135,7 @@ class WasmPlanner {
 
   /// Plans and samples the result every `period` seconds.
   val plan(val request, double period) const {
+    // Convert the request. Missing fields keep their defaults.
     PlanRequest req;
     req.start_position = toVector(request["start"]);
     req.start_velocity = toVector(request["startVelocity"]);
@@ -141,7 +147,10 @@ class WasmPlanner {
     if (!request["accelerationScale"].isUndefined()) {
       req.acceleration_scale = request["accelerationScale"].as<double>();
     }
+
     const PlanResult r = planner_.plan(req);
+
+    // Return the status and message, even on failure.
     val out = val::object();
     out.set("ok", r.ok());
     out.set("status", std::string(toString(r.status)));
@@ -150,23 +159,34 @@ class WasmPlanner {
     if (!r.ok()) {
       return out;
     }
+
     const Trajectory& t = r.trajectory;
     const int count = static_cast<int>(std::ceil(t.duration() / period)) + 1;
-    MatX q(model().numDofs(), count), qd = q, qdd = q;
+    MatX q(model().numDofs(), count);
+    MatX qd = q;
+    MatX qdd = q;
     for (int i = 0; i < count; ++i) {
       const State s = t.sample(i * period);
       q.col(i) = s.position;
       qd.col(i) = s.velocity;
       qdd.col(i) = s.acceleration;
     }
+
     out.set("duration", t.duration());
     out.set("period", period);
     out.set("positions", toArray(q.data(), static_cast<size_t>(q.size())));
     out.set("velocities", toArray(qd.data(), static_cast<size_t>(qd.size())));
     out.set("accelerations", toArray(qdd.data(), static_cast<size_t>(qdd.size())));
+
     const Validation& v = r.validation;
     out.set("minDistance", v.min_distance);
-    out.set("closestPair", v.closest_pair < 0 ? std::string() : model().pairName(v.closest_pair));
+    std::string closest;
+    if (v.closest_pair >= 0) {
+      closest = model().pairName(v.closest_pair);
+    }
+    out.set("closestPair", closest);
+
+    // Peak of each quantity divided by its limit.
     val peaks = val::object();
     peaks.set("velocity", toArray(v.velocity));
     peaks.set("acceleration", toArray(v.acceleration));

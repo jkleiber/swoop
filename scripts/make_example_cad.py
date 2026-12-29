@@ -12,19 +12,37 @@ OUT = Path(__file__).resolve().parent.parent / "examples/cad/elevator_arm"
 
 
 def box(center, size):
-    c, h = center, [s / 2 for s in size]
-    v = [[c[i] + (h[i] if k >> i & 1 else -h[i]) for i in range(3)] for k in range(8)]
+    # Bits 0, 1 and 2 of a corner's number choose its side in x, y and z.
+    corners = []
+    for k in range(8):
+        signs = [1 if (k >> i) & 1 else -1 for i in range(3)]
+        corners.append([c + sign * s / 2 for c, sign, s in zip(center, signs, size)])
+
+    # Split each face into two triangles.
     quads = [(0, 2, 3, 1), (4, 5, 7, 6), (0, 1, 5, 4), (2, 6, 7, 3), (0, 4, 6, 2), (1, 3, 7, 5)]
-    return [(v[a], v[b], v[c]) for q in quads for a, b, c in ((q[0], q[1], q[2]), (q[0], q[2], q[3]))]
+    tris = []
+    for a, b, c, d in quads:
+        tris.append((corners[a], corners[b], corners[c]))
+        tris.append((corners[a], corners[c], corners[d]))
+    return tris
 
 
 def cylinder_y(center, radius, length, n=36):
     x, y, z = center
+    lo = y - length / 2
+    hi = y + length / 2
+
+    # Points around the circle.
+    angles = [2 * math.pi * i / n for i in range(n)]
+    ring = [(x + radius * math.cos(t), z + radius * math.sin(t)) for t in angles]
+
+    # For each step around it: two triangles for the wall and one for each end.
     tris = []
-    ring = [(x + radius * math.cos(2 * math.pi * i / n), z + radius * math.sin(2 * math.pi * i / n)) for i in range(n)]
-    lo, hi = y - length / 2, y + length / 2
     for (x0, z0), (x1, z1) in zip(ring, ring[1:] + ring[:1]):
-        a, b, c, d = (x0, lo, z0), (x1, lo, z1), (x1, hi, z1), (x0, hi, z0)
+        a = (x0, lo, z0)
+        b = (x1, lo, z1)
+        c = (x1, hi, z1)
+        d = (x0, hi, z0)
         tris += [(a, b, c), (a, c, d), ((x, lo, z), b, a), ((x, hi, z), d, c)]
     return tris
 

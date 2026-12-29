@@ -104,6 +104,7 @@ JNIEXPORT jdoubleArray JNICALL Java_io_github_jkleiber_trajopt_Native_contacts(J
     if (q.size() != m.numDofs() || !q.allFinite()) {
       throw std::invalid_argument("position needs " + std::to_string(m.numDofs()) + " finite values");
     }
+
     std::vector<double> out;
     for (const auto& c : m.contacts(q)) {
       out.insert(out.end(), {static_cast<double>(c.pair), c.distance});
@@ -116,6 +117,7 @@ JNIEXPORT jobject JNICALL Java_io_github_jkleiber_trajopt_Native_plan(
     JNIEnv* env, jclass, jlong handle, jdoubleArray q0, jdoubleArray v0, jdoubleArray a0, jdoubleArray q1,
     jdoubleArray v1, jdouble velocity_scale, jdouble acceleration_scale) {
   return guarded(env, [&]() -> jobject {
+    // Convert the request. A null array becomes an empty vector, meaning "not given".
     PlanRequest req;
     req.start_position = toVector(env, q0);
     req.start_velocity = toVector(env, v0);
@@ -124,8 +126,11 @@ JNIEXPORT jobject JNICALL Java_io_github_jkleiber_trajopt_Native_plan(
     req.goal_velocity = toVector(env, v1);
     req.velocity_scale = velocity_scale;
     req.acceleration_scale = acceleration_scale;
+
     const PlanResult r = planner(handle).plan(req);
     const MatX& c = r.trajectory.controlPoints();
+
+    // Build the Java result. A null return leaves the Java exception pending.
     jclass type = env->FindClass("io/github/jkleiber/trajopt/Native$RawResult");
     if (!type) {
       return nullptr;
@@ -134,6 +139,8 @@ JNIEXPORT jobject JNICALL Java_io_github_jkleiber_trajopt_Native_plan(
     if (!init) {
       return nullptr;
     }
+
+    // The arguments follow the constructor signature above.
     return env->NewObject(type, init, static_cast<jint>(r.status), toBytes(env, r.message),
                           toArray(env, c.data(), static_cast<size_t>(c.size())), r.trajectory.dt(), r.solve_time,
                           r.validation.min_distance, static_cast<jint>(r.validation.closest_pair),

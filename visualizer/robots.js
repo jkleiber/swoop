@@ -11,6 +11,7 @@ const MAX_SIZE = 4 << 20;
 export function robots(dir = process.env.TRAJOPT_ROBOTS ?? fileURLToPath(new URL('../examples', import.meta.url))) {
   dir = resolve(dir);
 
+  // The robots in the folder, with the names of their CAD files.
   async function list() {
     const names = (await readdir(dir)).filter((f) => f.endsWith('.json')).sort();
     return Promise.all(
@@ -21,11 +22,13 @@ export function robots(dir = process.env.TRAJOPT_ROBOTS ?? fileURLToPath(new URL
     );
   }
 
+  // Reads a request's JSON, or null if it is too large.
   async function body(req) {
     let size = 0;
     const chunks = [];
     for await (const chunk of req) {
-      if ((size += chunk.length) > MAX_SIZE) {
+      size += chunk.length;
+      if (size > MAX_SIZE) {
         return null;
       }
       chunks.push(chunk);
@@ -35,11 +38,13 @@ export function robots(dir = process.env.TRAJOPT_ROBOTS ?? fileURLToPath(new URL
 
   let writing = Promise.resolve(); // one at a time, so that check and write stay together
 
+  // Handles GET / (list), GET a file, and PUT a configuration.
   async function handle(req, res) {
     const send = (status, value, type = 'application/json') => {
       res.writeHead(status, { 'content-type': type, 'cache-control': 'no-store' });
       res.end(type === 'application/json' ? JSON.stringify(value) : value);
     };
+
     const path = decodeURIComponent(new URL(req.url, 'http://x').pathname).slice(1);
     const all = await list();
     if (req.method === 'GET' && path === '') {
@@ -57,11 +62,14 @@ export function robots(dir = process.env.TRAJOPT_ROBOTS ?? fileURLToPath(new URL
         return send(200, await readFile(`${dir}/${path}`), 'application/octet-stream');
       }
     }
+
     if (req.method === 'PUT' && robot) {
       // Other web sites open in the same browser must not be able to write here.
       if (!req.headers.origin || new URL(req.headers.origin).host !== req.headers.host) {
         return send(403, { error: 'wrong origin' });
       }
+
+      // Reject text that does not parse or has no stages.
       const { base, text } = (await body(req)) ?? {};
       const errors = [];
       if (typeof base !== 'string' || typeof text !== 'string') {
@@ -71,6 +79,8 @@ export function robots(dir = process.env.TRAJOPT_ROBOTS ?? fileURLToPath(new URL
       if (errors.length || !Array.isArray(value?.stages)) {
         return send(400, { error: 'not a robot configuration' });
       }
+
+      // Write only if the file still equals `base`. Otherwise return 409 with its current text.
       const write = writing.then(async () => {
         const current = await readFile(`${dir}/${path}`, 'utf8');
         if (current !== base) {
@@ -85,6 +95,7 @@ export function robots(dir = process.env.TRAJOPT_ROBOTS ?? fileURLToPath(new URL
     send(404, { error: 'not found' });
   }
 
+  // Registers the handler. Unexpected errors return only their code, not local paths.
   const install = (server) => {
     server.middlewares.use('/robots', (req, res) => {
       handle(req, res).catch((e) => {

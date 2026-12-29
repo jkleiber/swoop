@@ -1,6 +1,7 @@
 {
   "$schema": "./node_modules/@biomejs/biome/configuration_schema.json",
   "files": { "includes": ["src/**/*.ts", "test/**/*.mjs", "*.js", "!src/wasm"] },
+  "plugins": ["./names.grit"],
   "formatter": { "indentStyle": "space", "lineWidth": 160 },
   "javascript": { "formatter": { "quoteStyle": "single" } },
   "assist": { "enabled": false },

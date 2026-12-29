@@ -1,10 +1,11 @@
 // Helpers for building the page and reporting errors.
 
-export const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
-export const el = <K extends keyof HTMLElementTagNameMap>(tag: K, props: Record<string, unknown> = {}, ...children: (Node | string)[]) => {
-  const e = Object.assign(document.createElement(tag), props);
-  e.append(...children);
-  return e;
+export const $ = <T extends HTMLElement>(elementId: string) => document.getElementById(elementId) as T;
+
+export const el = <Tag extends keyof HTMLElementTagNameMap>(tag: Tag, props: Record<string, unknown> = {}, ...children: (Node | string)[]) => {
+  const element = Object.assign(document.createElement(tag), props);
+  element.append(...children);
+  return element;
 };
 
 export function showError(error: unknown) {
@@ -15,10 +16,11 @@ export function showError(error: unknown) {
 
 export const clearError = () => ($('error').hidden = true);
 
-export const guard = (f: () => void | Promise<void>) => async () => {
+/** Wraps an event handler so that whatever it throws is shown on the page. */
+export const guard = (action: () => void | Promise<void>) => async () => {
   try {
-    await f();
-  } catch (e) {
-    showError(e);
+    await action();
+  } catch (error) {
+    showError(error);
   }
 };

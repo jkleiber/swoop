@@ -50,14 +50,17 @@ export interface RobotConfig {
 const VISUAL_KEYS = ['mesh', 'part', 'frame', 'units', 'up', 'origin'];
 
 export function bodyConfig(config: RobotConfig, body: number): Body {
-  if (body > 0) {
-    return config.stages[body - 1];
+  if (body === 0) {
+    config.base ??= {};
+    return config.base;
   }
-  config.base ??= {};
-  return config.base;
+  return config.stages[body - 1];
 }
 
 export const bodyCount = (config: RobotConfig) => config.stages.length + 1;
+
+/** The body whose frame an owner's shapes are given in. Obstacles are fixed, like the base, which is body 0. */
+export const bodyOf = (owner: number) => (owner === WORLD ? 0 : owner);
 
 export function ownerName(config: RobotConfig, owner: number) {
   if (owner === WORLD) {
@@ -80,11 +83,11 @@ export function shapeList(config: RobotConfig, owner: number): ShapeConfig[] {
 /** The core names unnamed shapes by position. */
 export const shapeName = (shape: ShapeConfig, index: number) => shape.name ?? `shape${index}`;
 
-export function uniqueShapeName(config: RobotConfig, owner: number, base: string) {
+export function uniqueShapeName(config: RobotConfig, owner: number, baseName: string) {
   const taken = new Set(shapeList(config, owner).map(shapeName));
-  let name = base;
+  let name = baseName;
   for (let i = 2; taken.has(name); i++) {
-    name = `${base} ${i}`;
+    name = `${baseName} ${i}`;
   }
   return name;
 }
@@ -97,8 +100,8 @@ export function changeShape(config: RobotConfig, owner: number, index: number, n
   const list = shapeList(config, owner);
 
   // Name every shape first: removing one must not rename the others.
-  list.forEach((s, i) => {
-    s.name = shapeName(s, i);
+  list.forEach((shape, i) => {
+    shape.name = shapeName(shape, i);
   });
 
   const before = `${ownerName(config, owner)}/${list[index].name}`;
@@ -120,7 +123,7 @@ export function changeShape(config: RobotConfig, owner: number, index: number, n
     return next?.shape.name;
   }
 
-  // A rule is dropped when it no longer matches a shape, or pairs a body with itself.
+  // The new form of a name in a rule, or null if there is no longer a shape that it matches.
   const emptied = shapeList(config, owner).length ? null : ownerName(config, owner);
   const rename = (name: string) => {
     if (name === before) {
@@ -128,24 +131,32 @@ export function changeShape(config: RobotConfig, owner: number, index: number, n
     }
     return name === emptied ? null : name;
   };
-  const body = (name: string) => name.split('/')[0].replace(/^world$/, 'base'); // both are fixed
-  const keep = (a: string | null, b: string | null) => a !== null && b !== null && body(a) !== body(b);
+
+  // Changes both names of a rule. Drops the rule (null) if a name is gone, or if both are now on the same body.
+  const bodyName = (name: string) => name.split('/')[0].replace(/^world$/, 'base'); // both are fixed
+  const renameBoth = (nameA: string, nameB: string): [string, string] | null => {
+    const renamedA = rename(nameA);
+    const renamedB = rename(nameB);
+    if (renamedA === nameA && renamedB === nameB) {
+      return [nameA, nameB]; // not affected, so not ours to drop
+    }
+    if (renamedA === null || renamedB === null || bodyName(renamedA) === bodyName(renamedB)) {
+      return null;
+    }
+    return [renamedA, renamedB];
+  };
 
   if (rules.ignore) {
-    rules.ignore = rules.ignore.flatMap(([a, b]): [string, string][] => {
-      const newA = rename(a);
-      const newB = rename(b);
-      const unchanged = newA === a && newB === b;
-      return unchanged || keep(newA, newB) ? [[newA!, newB!]] : [];
+    rules.ignore = rules.ignore.flatMap(([nameA, nameB]) => {
+      const renamed = renameBoth(nameA, nameB);
+      return renamed ? [renamed] : [];
     });
   }
 
   if (rules.pairs) {
-    rules.pairs = rules.pairs.flatMap((p) => {
-      const newA = rename(p.a);
-      const newB = rename(p.b);
-      const unchanged = newA === p.a && newB === p.b;
-      return unchanged || keep(newA, newB) ? [{ ...p, a: newA!, b: newB! }] : [];
+    rules.pairs = rules.pairs.flatMap((pair) => {
+      const renamed = renameBoth(pair.a, pair.b);
+      return renamed ? [{ ...pair, a: renamed[0], b: renamed[1] }] : [];
     });
   }
   return next?.shape.name;
@@ -153,38 +164,42 @@ export function changeShape(config: RobotConfig, owner: number, index: number, n
 
 /** The core ignores `visual`, so mistakes in it are caught here. */
 export function checkVisuals(config: RobotConfig) {
-  for (let b = 0; b < bodyCount(config); b++) {
-    const where = b === 0 ? 'base' : `stages[${b - 1}]`;
-    const visuals = bodyConfig(config, b).visual ?? [];
+  for (let body = 0; body < bodyCount(config); body++) {
+    const where = body === 0 ? 'base' : `stages[${body - 1}]`;
+    const visuals = bodyConfig(config, body).visual ?? [];
     if (!Array.isArray(visuals)) {
       throw new Error(`${where}.visual: expected an array`);
     }
-    visuals.forEach((v, i) => {
-      const at = `${where}.visual[${i}]`;
-      if (typeof v.mesh !== 'string') {
-        throw new Error(`${at}.mesh: expected a file name`);
-      }
-
-      for (const key of Object.keys(v)) {
-        if (!VISUAL_KEYS.includes(key)) {
-          throw new Error(`${at}.${key}: unknown field`);
-        }
-      }
-
-      const oneOf = (key: 'frame' | 'units' | 'up', allowed: string[]) => {
-        if (v[key] !== undefined && !allowed.includes(v[key]!)) {
-          throw new Error(`${at}.${key}: expected ${allowed.join(' or ')}`);
-        }
-      };
-      oneOf('frame', ['link', 'base']);
-      oneOf('units', ['mm', 'cm', 'm', 'in']);
-      oneOf('up', ['y', 'z']);
-      for (const a of [v.origin?.xyz, v.origin?.rpy]) {
-        if (a && !(Array.isArray(a) && a.length === 3 && a.every(Number.isFinite))) {
-          throw new Error(`${at}.origin: expected arrays of 3 numbers`);
-        }
-      }
+    visuals.forEach((visual, i) => {
+      checkVisual(visual, `${where}.visual[${i}]`);
     });
+  }
+}
+
+function checkVisual(visual: Visual, path: string) {
+  if (typeof visual.mesh !== 'string') {
+    throw new Error(`${path}.mesh: expected a file name`);
+  }
+
+  for (const key of Object.keys(visual)) {
+    if (!VISUAL_KEYS.includes(key)) {
+      throw new Error(`${path}.${key}: unknown field`);
+    }
+  }
+
+  const oneOf = (key: 'frame' | 'units' | 'up', allowed: string[]) => {
+    if (visual[key] !== undefined && !allowed.includes(visual[key]!)) {
+      throw new Error(`${path}.${key}: expected ${allowed.join(' or ')}`);
+    }
+  };
+  oneOf('frame', ['link', 'base']);
+  oneOf('units', ['mm', 'cm', 'm', 'in']);
+  oneOf('up', ['y', 'z']);
+
+  for (const vector of [visual.origin?.xyz, visual.origin?.rpy]) {
+    if (vector && !(Array.isArray(vector) && vector.length === 3 && vector.every(Number.isFinite))) {
+      throw new Error(`${path}.origin: expected arrays of 3 numbers`);
+    }
   }
 }
 

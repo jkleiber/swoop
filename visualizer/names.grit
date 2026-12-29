@@ -1,0 +1,8 @@
+language js
+
+// Declared names have at least three characters. Exceptions: loop counters, coordinates, `$` and `el`.
+or { JsIdentifierBinding(), TsIdentifierBinding() } as $name where {
+  $name <: r"^[A-Za-z_$][A-Za-z0-9_$]?$",
+  not $name <: r"^(?:i|j|k|x|y|z|_|\$|el)$",
+  register_diagnostic(span = $name, message = "Use a descriptive name with at least three characters.", severity = "error")
+}

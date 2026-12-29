@@ -1,21 +1,57 @@
 // The "Collision shapes" section.
 
-import { changeShape, findVisual, ownerName, type ShapeConfig, shapeList, uniqueShapeName, WORLD } from '../config';
+import { bodyOf, changeShape, findVisual, ownerName, type RobotConfig, type ShapeConfig, shapeList, uniqueShapeName, WORLD } from '../config';
 import { $, el, guard } from '../dom';
 import { editConfig } from '../robot';
 import { reframeShape } from '../scene';
 import { state } from '../state';
 import { DEGREES } from '../units';
 import { card, numbers, replaceCards } from './cards';
-import { allShapes, partKey, shapeKey } from './selection';
+import { onEdit } from './fields';
+import { allShapes, type NamedShape, partKey, shapeKey } from './selection';
+
+/** Edits the configuration and selects the card whose key `edit` returns. A refused edit keeps the old selection. */
+function editAndSelect(edit: (config: RobotConfig) => string | null) {
+  const previous = state.selected;
+  try {
+    editConfig((config) => {
+      state.selected = edit(config);
+    });
+  } catch (error) {
+    state.selected = previous;
+    throw error;
+  }
+}
+
+/**
+ * Replaces or moves a shape, or removes it if `change` is null. Finds it by name, as an edit or removal can come from a
+ * card made before the list last changed. Does nothing if the shape is gone.
+ */
+function editShape(owner: number, name: string, change: ((shape: ShapeConfig) => { owner: number; shape: ShapeConfig }) | null) {
+  const found = allShapes().find((entry) => entry.owner === owner && entry.name === name);
+  if (!found) {
+    return;
+  }
+
+  try {
+    const next = change && change({ ...structuredClone(found.shape), name });
+    editAndSelect((config) => {
+      const newName = changeShape(config, owner, found.index, next);
+      return next ? shapeKey(next.owner, newName!) : null;
+    });
+  } catch (error) {
+    buildShapes(); // put back the values still in use
+    throw error;
+  }
+}
 
 /** The number boxes for a shape's size and position, which depend on its type. */
 function dimensions(shape: ShapeConfig, update: (change: Partial<ShapeConfig>) => void) {
   const zero = [0, 0, 0];
-  const radius = (label: string) => numbers(label, [shape.radius ?? 0], 1000, ([v]) => update({ radius: v }));
+  const radius = (label: string) => numbers(label, [shape.radius ?? 0], 1000, ([value]) => update({ radius: value }));
 
   if (shape.type === 'box') {
-    const origin = (key: 'xyz' | 'rpy') => (v: number[]) => update({ origin: { ...shape.origin, [key]: v } });
+    const origin = (key: 'xyz' | 'rpy') => (values: number[]) => update({ origin: { ...shape.origin, [key]: values } });
     const fields = [
       numbers('size mm', shape.size!, 1000, (size) => update({ size })),
       numbers('centre mm', shape.origin?.xyz ?? zero, 1000, origin('xyz')),
@@ -28,102 +64,89 @@ function dimensions(shape: ShapeConfig, update: (change: Partial<ShapeConfig>) =
   }
 
   if (shape.type === 'capsule') {
-    return [numbers('from mm', shape.from!, 1000, (from) => update({ from })), numbers('to mm', shape.to!, 1000, (to) => update({ to })), radius('radius mm')];
+    const fromField = numbers('from mm', shape.from!, 1000, (values) => update({ from: values }));
+    const toField = numbers('to mm', shape.to!, 1000, (values) => update({ to: values }));
+    return [fromField, toField, radius('radius mm')];
   }
 
   return [numbers('centre mm', shape.center ?? zero, 1000, (center) => update({ center })), radius('radius mm')];
 }
 
+function nameField(name: string, rename: (newName: string) => void) {
+  const input = el('input', { type: 'text', value: name, ariaLabel: 'Name' });
+  onEdit(input, () => {
+    const newName = input.value.trim();
+    if (newName === name) {
+      return;
+    }
+    if (!newName || newName.includes('/')) {
+      buildShapes();
+      throw new Error('A collision shape needs a name without "/".');
+    }
+    rename(newName);
+  });
+  return input;
+}
+
+/** The "Moves with" list. Choosing another owner leaves the shape where it is in the world. */
+function ownerField(owner: number, name: string) {
+  const options = state.planner.bodies().map((label, body) => el('option', { value: String(body), textContent: label }));
+  options.push(el('option', { value: String(WORLD), textContent: 'world (obstacle)' }));
+
+  const select = el('select', { ariaLabel: 'Moves with', title: 'Moves with' }, ...options);
+  select.value = String(owner);
+  select.onchange = guard(() => {
+    const newOwner = Number(select.value);
+    editShape(owner, name, (shape) => {
+      const poses = state.planner.poses(state.current);
+      return { owner: newOwner, shape: reframeShape(shape, poses, bodyOf(owner), bodyOf(newOwner)) };
+    });
+  });
+  return select;
+}
+
+function shapeCard({ owner, shape, name }: NamedShape) {
+  // Pressing Remove right after typing a name applies the name first, and then still runs this card's handler.
+  let currentName = name;
+  const update = (change: Partial<ShapeConfig>) => editShape(owner, currentName, (latest) => ({ owner, shape: { ...latest, ...change } }));
+  const rename = (newName: string) => {
+    update({ name: newName });
+    currentName = newName;
+  };
+
+  const remove = el('button', { className: 'small remove', textContent: 'Remove', ariaLabel: `Remove ${name}` });
+  remove.onclick = guard(() => editShape(owner, currentName, null));
+
+  const identity = el('div', { className: 'row' }, nameField(name, rename), ownerField(owner, name));
+  const fields = el('div', { className: 'fields' }, identity, ...dimensions(shape, update));
+  return card('shape', shapeKey(owner, name), `${ownerName(state.config, owner)}: ${name}`, fields, remove);
+}
+
 export function buildShapes() {
-  const owners = state.planner.bodies().map((name, i): [number, string] => [i, name]);
-  owners.push([WORLD, 'world (obstacle)']);
-
-  replaceCards(
-    $('shapes'),
-    allShapes().map(({ owner, shape, index, name }) => {
-      // edit() replaces, moves or removes the shape. If the planner refuses it, restore the card.
-      const edit = (next: { owner: number; shape: ShapeConfig } | null) => {
-        const previous = state.selected;
-        try {
-          editConfig((cfg) => {
-            const renamed = changeShape(cfg, owner, index, next && structuredClone(next));
-            state.selected = next ? shapeKey(next.owner, renamed!) : null;
-          });
-        } catch (e) {
-          state.selected = previous;
-          buildShapes(); // put back the values still in use
-          throw e;
-        }
-      };
-      const update = (change: Partial<ShapeConfig>) => edit({ owner, shape: { ...shape, name, ...change } });
-
-      const rename = el('input', { type: 'text', value: name, ariaLabel: 'Name' });
-      rename.onchange = () =>
-        setTimeout(
-          guard(() => {
-            const next = rename.value.trim();
-            if (next === name) {
-              return;
-            }
-            if (!next || next.includes('/')) {
-              buildShapes();
-              throw new Error('A collision shape needs a name without "/".');
-            }
-            update({ name: next });
-          }),
-        );
-
-      // "Moves with" list. Changing it keeps the shape's position in the world.
-      const body = el(
-        'select',
-        { ariaLabel: 'Moves with', title: 'Moves with' },
-        ...owners.map(([o, text]) => el('option', { value: String(o), textContent: text })),
-      );
-      body.value = String(owner);
-      body.onchange = guard(() => {
-        const to = Number(body.value);
-
-        // Obstacles are fixed like the base, which is body 0.
-        const moved = reframeShape({ ...shape, name }, state.planner.poses(state.current), Math.max(owner, 0), Math.max(to, 0));
-        edit({ owner: to, shape: moved });
-      });
-
-      const remove = el('button', { className: 'small remove', textContent: 'Remove', ariaLabel: `Remove ${name}` });
-      remove.onclick = guard(() => edit(null));
-
-      return card(
-        'shape',
-        shapeKey(owner, name),
-        `${ownerName(state.config, owner)}: ${name}`,
-        el('div', { className: 'fields' }, el('div', { className: 'row' }, rename, body), ...dimensions(shape, update)),
-        remove,
-      );
-    }),
-  );
+  replaceCards($('shapes'), allShapes().map(shapeCard));
 }
 
 /** Adds a box, selects it, and leaves its name ready to type over. */
-export function addBox(owner: number, base: string, size: number[], xyz: number[]) {
-  // Add the box, with sizes rounded to 0.1 mm, and select it.
-  const round = (v: number[]) => v.map((x) => Math.round(x * 1e4) / 1e4 + 0);
-  editConfig((cfg) => {
-    const name = uniqueShapeName(cfg, owner, base);
-    shapeList(cfg, owner).push({ name, type: 'box', size: round(size), origin: { xyz: round(xyz) } });
-    state.selected = shapeKey(owner, name);
+export function addBox(owner: number, baseName: string, size: number[], center: number[]) {
+  // To 0.1 mm. Adding 0 turns -0 into 0.
+  const round = (values: number[]) => values.map((value) => Math.round(value * 1e4) / 1e4 + 0);
+  editAndSelect((config) => {
+    const name = uniqueShapeName(config, owner, baseName);
+    shapeList(config, owner).push({ name, type: 'box', size: round(size), origin: { xyz: round(center) } });
+    return shapeKey(owner, name);
   });
 
-  // Open its section, scroll to its card and select the name text.
   const added = document.querySelector('.card.selected');
   added?.closest('details')?.setAttribute('open', '');
   added?.scrollIntoView({ block: 'nearest' });
-  document.querySelector<HTMLInputElement>('.card.selected input')?.select();
+  added?.querySelector('input')?.select();
 }
 
-/** On the stage of whatever is selected, or the base. */
+/** Adds a small box on the stage of whatever is selected, or on the base. */
 export function blankBox() {
-  const shape = allShapes().find((s) => shapeKey(s.owner, s.name) === state.selected);
-  const part = state.parts.find((p) => partKey(p) === state.selected);
-  const partBody = part && findVisual(state.config, part.file, part.name)?.body;
-  const owner = shape?.owner ?? partBody ?? 0;
+  const selectedShape = allShapes().find((shape) => shapeKey(shape.owner, shape.name) === state.selected);
+  const selectedPart = state.parts.find((part) => partKey(part) === state.selected);
+  const partBody = selectedPart && findVisual(state.config, selectedPart.file, selectedPart.name)?.body;
+  const owner = selectedShape?.owner ?? partBody ?? 0;
   addBox(owner, 'box', [0.1, 0.1, 0.1], [0, 0, 0]);
 }

@@ -1,89 +1,109 @@
 // Planning a move and playing it back.
 
 import { $ } from './dom';
-import { refresh } from './panel/contacts';
 import { buildJoints, showVelocity } from './panel/joints';
+import { showPose } from './pose';
 import { state } from './state';
 import { clearRefusal, showPlan, showRefusal } from './status';
+
+const SAMPLE_PERIOD = 1 / 240; // seconds
 
 export function makePlan() {
   clearRefusal();
 
-  const speed = Number($<HTMLInputElement>('speed').value);
-  const request = { start: state.current, startVelocity: state.velocity, startAcceleration: state.acceleration, goal: state.goal, velocityScale: speed };
-  const next = state.planner.plan(request, 1 / 240);
+  const request = {
+    start: state.current,
+    startVelocity: state.velocity,
+    startAcceleration: state.acceleration,
+    goal: state.goal,
+    velocityScale: Number($<HTMLInputElement>('speed').value),
+  };
+  const next = state.planner.plan(request, SAMPLE_PERIOD);
 
-  // Failed: show why. A motion already playing continues.
+  // A motion already playing carries on after a failure, rather than freeze mid-air.
   if (!next.ok) {
-    const moving = state.playing !== null; // a motion in progress carries on rather than freeze mid-air
+    const moving = state.playing !== null;
     if (!moving) {
       state.plan = null;
       showPlan();
     }
     showRefusal(next, moving);
-    refresh();
+    showPose();
     return;
   }
 
   state.plan = next;
-  state.playing = performance.now();
+  replay();
   showPlan();
 }
 
-export function showTime(t: number) {
+export function replay() {
+  state.playing = performance.now();
+}
+
+export function stopMotion() {
+  state.halt();
+  clearRefusal();
+  showVelocity();
+}
+
+/** Moves the arm to where it is `time` seconds into the plan. Playback stops at the end. */
+export function showTime(time: number) {
   if (!state.plan?.ok) {
     return;
   }
+  const { positions, velocities, accelerations, period, duration } = state.plan;
 
-  // Samples i and k are the ones before and after time t.
-  const n = state.joints.length;
-  const last = state.plan.positions.length / n - 1;
-  const x = Math.min(t / state.plan.period, last);
-  const i = Math.min(Math.floor(x), Math.max(last - 1, 0));
-  const k = Math.min(i + 1, last);
+  // Find the samples on either side of `time`, and how far it is from one to the other.
+  const jointCount = state.joints.length;
+  const last = positions.length / jointCount - 1;
+  const sample = Math.min(time / period, last);
+  const before = Math.min(Math.floor(sample), Math.max(last - 1, 0));
+  const after = Math.min(before + 1, last);
+  const fraction = sample - before;
 
-  const at = (samples: Float64Array) =>
-    state.joints.map((_, j) => {
-      const from = samples[i * n + j];
-      const to = samples[k * n + j];
-      return from + (x - i) * (to - from);
+  const interpolate = (samples: Float64Array) =>
+    state.joints.map((_, joint) => {
+      const valueBefore = samples[before * jointCount + joint];
+      const valueAfter = samples[after * jointCount + joint];
+      return valueBefore + fraction * (valueAfter - valueBefore);
     });
 
-  // Set the joint state. At the end the arm is at rest.
-  const done = t >= state.plan.duration; // holding still, whatever the braking was
-  state.current = at(state.plan.positions);
-  state.velocity = done ? state.joints.map(() => 0) : at(state.plan.velocities);
-  state.acceleration = done ? state.joints.map(() => 0) : at(state.plan.accelerations);
+  state.current = interpolate(positions);
+  if (time >= duration) {
+    state.halt(); // the last sample may still be braking
+  } else {
+    state.velocity = interpolate(velocities);
+    state.acceleration = interpolate(accelerations);
+  }
 
   showVelocity();
-  $<HTMLInputElement>('time').value = String(t);
-  $('time-out').textContent = `${t.toFixed(2)} s`;
-  refresh();
+  $<HTMLInputElement>('time').value = String(time);
+  $('time-out').textContent = `${time.toFixed(2)} s`;
+  showPose();
 }
 
+/** Runs on every frame of the browser. `now` is in ms, on the clock of `state.playing`. */
 export function animate(now: number) {
   requestAnimationFrame(animate);
   if (state.playing === null || !state.plan?.ok) {
     return;
   }
 
-  // Show the state at the elapsed time. Stop at the end of the plan.
-  const t = Math.min((now - state.playing) / 1000, state.plan.duration);
-  showTime(Math.max(t, 0));
-  if (t >= state.plan.duration) {
-    state.playing = null;
-  }
+  // The first frame can carry a time from just before the button was pressed.
+  const elapsed = Math.max((now - state.playing) / 1000, 0);
+  showTime(Math.min(elapsed, state.plan.duration));
 }
 
+/** Sets a random goal, clear of collisions unless 1000 tries do not find one. */
 export function randomGoal() {
-  // Draw random poses until one is collision-free, at most 1000 times.
   for (let i = 0; i < 1000; i++) {
-    state.goal = state.joints.map((j) => j.lower + Math.random() * (j.upper - j.lower));
+    state.goal = state.joints.map((joint) => joint.lower + Math.random() * (joint.upper - joint.lower));
     if (!state.planner.contacts(state.goal).length) {
       break;
     }
   }
   clearRefusal();
   buildJoints();
-  refresh();
+  showPose();
 }

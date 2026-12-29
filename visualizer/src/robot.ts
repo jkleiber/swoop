@@ -7,14 +7,27 @@ import { core, folder, state } from './state';
 import type { Robot } from './store';
 import { clamp } from './units';
 
+const NOT_SAVED = 'Changes are not saved. Use Download to keep them.';
+const BROKEN = 'Correct the configuration first, then press Apply.';
+
+let saving = false;
+let saveFailed = false; // the page says that the latest edit is not saved
+
 let onLoad = () => {};
 
 /** Sets what to run after every load, to show the new robot. */
-export function setOnLoad(f: () => void) {
-  onLoad = f;
+export function setOnLoad(callback: () => void) {
+  onLoad = callback;
 }
 
-/** Replaces the robot. Keeps the pose where the joints are unchanged. */
+/** Throws if no robot has loaded since the page opened. Without one there is no planner to ask, nor anything to show. */
+export function requireRobot() {
+  if (!state.planner) {
+    throw new Error(state.broken ? BROKEN : 'Open a robot configuration first.');
+  }
+}
+
+/** Replaces the configuration. Keeps the pose where the joints are unchanged. */
 export function loadConfig(json: string) {
   // Validate the new configuration. The old robot stays loaded if this throws.
   const loaded = core.load(json);
@@ -24,10 +37,15 @@ export function loadConfig(json: string) {
   const parsed: RobotConfig = JSON.parse(loaded.config);
   try {
     checkVisuals(parsed);
-  } catch (e) {
+  } catch (error) {
     loaded.planner.delete();
-    throw e;
+    throw error;
   }
+
+  // After a broken file, `joints` belong to another robot, whose pose means nothing to this one.
+  const oldJoints = state.broken ? [] : state.joints;
+  const oldPose = new Map(oldJoints.map((joint, i) => [joint.name, state.current[i]]));
+  const oldGoal = new Map(oldJoints.map((joint, i) => [joint.name, state.goal[i]]));
 
   state.planner?.delete();
   state.planner = loaded.planner;
@@ -35,27 +53,69 @@ export function loadConfig(json: string) {
   state.source = json;
   state.broken = false;
 
-  // Carry over positions and goals by joint name, clamped to the new limits.
-  const old = new Map(state.joints.map((j, i) => [j.name, [state.current[i], state.goal[i]]]));
+  // The limits may be new, so clamp what is carried over.
   state.joints = state.planner.joints();
-  const keep = (i: 0 | 1) => state.joints.map((j) => clamp(old.get(j.name)?.[i] ?? 0, j));
-  state.current = keep(0);
-  state.goal = keep(1);
-
-  state.velocity = state.joints.map(() => 0);
-  state.acceleration = state.joints.map(() => 0);
+  state.current = state.joints.map((joint) => clamp(oldPose.get(joint.name) ?? 0, joint));
+  state.goal = state.joints.map((joint) => clamp(oldGoal.get(joint.name) ?? 0, joint));
   state.plan = null;
-  state.playing = null;
+  state.halt();
 
   $<HTMLTextAreaElement>('config').value = json;
   onLoad();
   clearError();
 }
 
+/** Opens the text of a robot's file, which later edits are saved to. If it is not valid, throws and leaves it in the editor. */
+export function openFile(robot: Robot, text: string) {
+  state.robot = robot;
+  state.saved = text; // first, so that a file with a mistake in it is never written over
+  state.source = text;
+  state.broken = true;
+  state.selected = null;
+  state.setParts([]);
+  $<HTMLTextAreaElement>('config').value = text;
+
+  saveFailed = false;
+  showSave(robot.save ? `Changes save to ${folder}/${robot.name}` : NOT_SAVED);
+
+  try {
+    loadConfig(text);
+  } catch (error) {
+    // The robot before this one stays in the 3D view, at rest and without its CAD.
+    if (state.planner) {
+      state.plan = null;
+      state.halt();
+      onLoad();
+    }
+    throw error;
+  }
+}
+
+/** Opens text that has no file to save to. If it is not valid, throws and changes nothing. */
+export function openText(name: string, text: string) {
+  loadConfig(text);
+  state.robot = null;
+  state.saved = state.source;
+  saveFailed = false;
+  showSave(`${name} was opened from this computer, so changes are not saved automatically. Use Download to keep them.`);
+}
+
+/** Whether the editor holds text that was typed there and not applied. */
+function hasUnappliedText() {
+  if (!state.source) {
+    return false; // nothing was opened yet, but a browser may have put back the text of an earlier visit
+  }
+  const shown = state.source.replace(/\r\n?/g, '\n'); // a text box always uses plain line feeds
+  return $<HTMLTextAreaElement>('config').value !== shown;
+}
+
 /** Applies an edit made through the UI, and reflects it in the JSON editor. */
-export function editConfig(edit: (c: RobotConfig) => void) {
+export function editConfig(edit: (config: RobotConfig) => void) {
   if (state.broken) {
-    throw new Error('Correct the configuration first, then press Apply.');
+    throw new Error(BROKEN);
+  }
+  if (hasUnappliedText()) {
+    throw new Error('Apply or undo your changes to the configuration text first.');
   }
 
   // Edit a copy, so that a bad edit changes nothing.
@@ -65,35 +125,42 @@ export function editConfig(edit: (c: RobotConfig) => void) {
   void save();
 }
 
-let saving = false;
-
 /** Writes the configuration to its file. Edits made meanwhile are saved after. */
 export async function save() {
-  if (saving || state.source === state.saved) {
+  if (saving) {
+    return;
+  }
+  if (state.source === state.saved) {
+    // The edit that could not be saved was undone.
+    if (saveFailed) {
+      saveFailed = false;
+      showSave(state.robot?.save ? `Saved to ${folder}/${state.robot.name}` : NOT_SAVED);
+    }
     return;
   }
 
   const target = state.robot;
   if (!target?.save) {
+    saveFailed = true;
     showSave('Not saved: this robot has no file on the server. Use Download to keep your changes.', true);
     return;
   }
 
-  // Write repeatedly until the file matches `source`, as edits can arrive during a write.
   saving = true;
+  saveFailed = false;
   try {
     while (state.robot === target && state.source !== state.saved) {
       const text = state.source;
       showSave('Saving…');
 
-      // Write the file. Stop if another robot was opened meanwhile.
+      // Another robot may be opened during the write. Its state must not be changed here.
       const theirs = await target.save(state.saved, text);
       if (state.robot !== target) {
         break;
       }
 
-      // The file changed on disk: ask which version to keep.
-      if (theirs !== null) {
+      // The file changed on disk: ask which version to keep, unless both are the same.
+      if (theirs !== null && theirs !== text) {
         showConflict(target, theirs);
         break;
       }
@@ -101,11 +168,12 @@ export async function save() {
       state.saved = text;
       showSave(`Saved to ${folder}/${target.name}`);
     }
-  } catch (e) {
+  } catch (error) {
     const retry = el('button', { className: 'small', textContent: 'Try again' });
     retry.onclick = () => void save();
     if (state.robot === target) {
-      showSave(`Not saved: ${e instanceof Error ? e.message : e}.`, true, retry);
+      saveFailed = true;
+      showSave(`Not saved: ${error instanceof Error ? error.message : error}.`, true, retry);
     }
   } finally {
     saving = false;
@@ -115,7 +183,7 @@ export async function save() {
   }
 }
 
-export function showSave(message: string, problem = false, ...actions: Node[]) {
+function showSave(message: string, problem = false, ...actions: Node[]) {
   $('save').className = problem ? 'problem' : '';
   $('save').replaceChildren(el('span', { textContent: message }), ...actions);
 }
@@ -136,4 +204,6 @@ function showConflict(target: Robot, theirs: string) {
   showSave(`Not saved: ${target.name} was changed outside this page.`, true, load, keep);
 }
 
-export const mayDiscard = () => state.source === state.saved || confirm('Your latest changes are not saved. Discard them?');
+export const hasUnsavedChanges = () => state.source !== state.saved || hasUnappliedText();
+
+export const mayDiscard = () => !hasUnsavedChanges() || confirm('Your latest changes are not saved. Discard them?');

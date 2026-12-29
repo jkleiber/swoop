@@ -27,10 +27,10 @@ const material = (color = 0xb4bcc4) => new THREE.MeshStandardMaterial({ color, m
 function uniqueNames(parts: CadPart[]): CadPart[] {
   const seen = new Map<string, number>();
   for (const part of parts) {
-    const n = (seen.get(part.name) ?? 0) + 1;
-    seen.set(part.name, n);
-    if (n > 1) {
-      part.name += ` (${n})`;
+    const count = (seen.get(part.name) ?? 0) + 1;
+    seen.set(part.name, count);
+    if (count > 1) {
+      part.name += ` (${count})`;
     }
   }
   return parts;
@@ -48,9 +48,9 @@ export async function loadCad(file: string, data: ArrayBuffer): Promise<CadPart[
     }
     case 'obj': {
       const group = new OBJLoader().parse(new TextDecoder().decode(data));
-      group.traverse((o) => {
-        if (o instanceof THREE.Mesh) {
-          o.material = material();
+      group.traverse((object) => {
+        if (object instanceof THREE.Mesh) {
+          object.material = material();
         }
       });
       const children = [...group.children];
@@ -81,7 +81,7 @@ function splitScene(file: string, scene: THREE.Object3D): CadPart[] {
     level = level.children[0];
   }
 
-  // Make each child a part, with its world transform applied.
+  // The transforms of the nodes above a child are lost with them, so give it its world transform.
   const parts = [...level.children].map((child, i) => {
     const world = child.matrixWorld.clone();
     child.removeFromParent();

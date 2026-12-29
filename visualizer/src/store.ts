@@ -13,18 +13,25 @@ export interface Robot {
   save?(base: string, text: string): Promise<string | null>;
 }
 
-const download = async (name: string, url: string) => {
-  const r = await fetch(url);
-  if (!r.ok) {
+async function fetchFile(name: string, url: string): Promise<Response> {
+  const response = await fetch(url);
+  if (!response.ok) {
     throw new Error(`${name} could not be loaded`);
   }
-  return new File([await r.arrayBuffer()], name);
-};
+  return response;
+}
+
+async function download(name: string, url: string): Promise<File> {
+  const response = await fetchFile(name, url);
+  return new File([await response.arrayBuffer()], name);
+}
 
 async function served(): Promise<{ folder: string; robots: { name: string; cad: string[] }[] } | null> {
   try {
-    const r = await fetch('robots/');
-    return r.ok && r.headers.get('content-type')?.includes('json') ? await r.json() : null;
+    // A plain web host may answer any path with a page.
+    const response = await fetch('robots/');
+    const isJson = response.headers.get('content-type')?.includes('json');
+    return response.ok && isJson ? await response.json() : null;
   } catch {
     return null;
   }
@@ -40,27 +47,24 @@ export async function listRobots(): Promise<{ folder: string; robots: Robot[] }>
         return {
           name,
           load: async () => {
-            const r = await fetch(url);
-            if (!r.ok) {
-              throw new Error(`${name} could not be loaded`);
-            }
-            return (await r.json()).text;
+            const response = await fetchFile(name, url);
+            return (await response.json()).text;
           },
           cad: () => {
             const cadFolder = `robots/cad/${encodeURIComponent(name.slice(0, -5))}`;
-            return Promise.all(cad.map((f) => download(f, `${cadFolder}/${encodeURIComponent(f)}`)));
+            return Promise.all(cad.map((file) => download(file, `${cadFolder}/${encodeURIComponent(file)}`)));
           },
           save: async (base, text) => {
             const request = { method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ base, text }) };
-            const r = await fetch(url, request).catch(() => {
+            const response = await fetch(url, request).catch(() => {
               throw new Error('the server is not responding');
             });
-            const reply = await r.json().catch(() => ({}));
-            if (r.status === 409) {
+            const reply = await response.json().catch(() => ({}));
+            if (response.status === 409) {
               return reply.text;
             }
-            if (!r.ok) {
-              throw new Error(reply.error ?? `error ${r.status}`);
+            if (!response.ok) {
+              throw new Error(reply.error ?? `error ${response.status}`);
             }
             return null;
           },
@@ -78,8 +82,8 @@ export async function listRobots(): Promise<{ folder: string; robots: Robot[] }>
         cad: () =>
           Promise.all(
             Object.entries(exampleCad)
-              .filter(([p]) => p.startsWith(folder))
-              .map(async ([p, url]) => download(p.slice(folder.length), await url())),
+              .filter(([file]) => file.startsWith(folder))
+              .map(async ([file, url]) => download(file.slice(folder.length), await url())),
           ),
       };
     }),

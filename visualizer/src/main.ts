@@ -1,14 +1,14 @@
 // Starts the page: connects its buttons to the other modules and opens the first robot.
 
 import { $, el, guard, showError } from './dom';
-import { addFiles, openRobot } from './files';
-import { animate, makePlan, randomGoal, showTime } from './motion';
-import { refresh } from './panel/contacts';
-import { placeParts } from './panel/index';
-import { buildJoints, showVelocity } from './panel/joints';
+import { addFiles, applyText, openRobot } from './files';
+import { animate, makePlan, randomGoal, replay, showTime, stopMotion } from './motion';
+import { rebuildPanel } from './panel/index';
+import { buildJoints } from './panel/joints';
 import { fitPiece } from './panel/parts';
 import { blankBox } from './panel/shapes';
-import { loadConfig, mayDiscard, save, setOnLoad } from './robot';
+import { showPose } from './pose';
+import { hasUnsavedChanges, requireRobot, setOnLoad } from './robot';
 import { folder, robots, state, view } from './state';
 import { clearRefusal, showPlan } from './status';
 
@@ -17,12 +17,12 @@ setOnLoad(() => {
   view.setRobot(state.planner.bodies().length, state.planner.shapes());
   buildJoints();
   showPlan();
-  placeParts();
+  rebuildPanel();
 });
 
-addEventListener('beforeunload', (e) => {
-  if (state.source !== state.saved) {
-    e.preventDefault();
+addEventListener('beforeunload', (event) => {
+  if (hasUnsavedChanges()) {
+    event.preventDefault();
   }
 });
 
@@ -31,36 +31,31 @@ for (const { name } of robots) {
   const label = name.replace('.json', '').replaceAll('_', ' ');
   exampleSelect.append(el('option', { value: name, textContent: label }));
 }
-exampleSelect.onchange = guard(async () => {
-  if (mayDiscard()) {
-    await openRobot(robots.find((r) => r.name === exampleSelect.value)!);
-  } else {
-    exampleSelect.value = state.robot?.name ?? '';
-  }
-});
+exampleSelect.onchange = guard(() => openRobot(robots.find((robot) => robot.name === exampleSelect.value)!));
 
 $('open').onclick = () => $('files').click();
 $<HTMLInputElement>('files').onchange = guard(async () => {
   const input = $<HTMLInputElement>('files');
   const files = [...input.files!];
-  input.value = '';
+  input.value = ''; // so that choosing the same file again is a change
   await addFiles(files);
 });
 
-addEventListener('dragover', (e) => {
-  e.preventDefault();
+addEventListener('dragover', (event) => {
+  event.preventDefault();
   $('view').classList.add('dragging');
 });
-addEventListener('dragleave', (e) => {
-  if (!e.relatedTarget) {
+addEventListener('dragleave', (event) => {
+  // Without a related target the pointer has left the window, not just moved to another element.
+  if (!event.relatedTarget) {
     $('view').classList.remove('dragging');
   }
 });
 
-addEventListener('drop', (e) => {
-  e.preventDefault();
+addEventListener('drop', (event) => {
+  event.preventDefault();
   $('view').classList.remove('dragging');
-  const files = [...(e.dataTransfer?.files ?? [])];
+  const files = [...(event.dataTransfer?.files ?? [])];
   if (files.length) {
     void guard(() => addFiles(files))();
   }
@@ -77,18 +72,17 @@ for (const section of document.querySelectorAll<HTMLDetailsElement>('aside detai
   section.addEventListener('toggle', () => localStorage.setItem(key, section.open ? 'open' : 'closed'));
 }
 
-$('plan').onclick = guard(makePlan);
-$('random').onclick = randomGoal;
-$('stop').onclick = () => {
-  state.playing = null;
-  clearRefusal();
-  state.velocity = state.joints.map(() => 0);
-  state.acceleration = state.joints.map(() => 0);
-  showVelocity();
-};
-$('play').onclick = () => {
-  state.playing = performance.now();
-};
+/** An event handler for what only works once a robot has loaded. */
+const withRobot = (action: () => void) =>
+  guard(() => {
+    requireRobot();
+    action();
+  });
+
+$('plan').onclick = withRobot(makePlan);
+$('random').onclick = withRobot(randomGoal);
+$('stop').onclick = stopMotion;
+$('play').onclick = replay;
 
 $('time').oninput = () => {
   state.playing = null;
@@ -100,30 +94,32 @@ $('speed').oninput = () => {
   $('speed-out').textContent = `${Math.round(speed * 100)}%`;
 };
 
-$('fit-piece').onclick = fitPiece;
-$('blank-box').onclick = guard(blankBox);
-addEventListener('keydown', (e) => {
-  if (e.key === 'Escape') {
+$('fit-piece').onclick = withRobot(fitPiece);
+$('blank-box').onclick = withRobot(blankBox);
+addEventListener('keydown', (event) => {
+  if (event.key === 'Escape') {
     view.cancelPick();
   }
 });
 
-$('show-shapes').onchange = () => {
-  view.setShowShapes($<HTMLInputElement>('show-shapes').checked);
-  refresh();
-};
-
-$('apply').onclick = guard(() => {
-  // A text box always uses plain line feeds; keep the file's own.
-  const text = $<HTMLTextAreaElement>('config').value;
-  loadConfig(state.source.includes('\r\n') ? text.replaceAll('\n', '\r\n') : text);
-  void save();
+$('show-shapes').onchange = guard(() => {
+  view.setShowShapes($<HTMLInputElement>('show-shapes').checked); // even without a robot, as the next one follows it
+  requireRobot();
+  showPose();
 });
 
+$('apply').onclick = guard(applyText);
+
 $('download').onclick = () => {
+  // `config` is undefined if nothing has loaded yet, but then the text comes from a robot's file.
+  let fileName = state.robot?.name;
+  if (!fileName) {
+    const title = state.config?.name ?? 'robot';
+    fileName = `${title.replace(/[^\w-]+/g, '_')}.json`;
+  }
+
   const url = URL.createObjectURL(new Blob([state.source], { type: 'application/json' }));
-  const fallback = `${(state.config.name ?? 'robot').replace(/[^\w-]+/g, '_')}.json`;
-  el('a', { href: url, download: state.robot?.name ?? fallback }).click();
+  el('a', { href: url, download: fileName }).click();
   URL.revokeObjectURL(url);
 };
 

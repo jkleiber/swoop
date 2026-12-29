@@ -1,31 +1,39 @@
 // Building blocks of the side panel lists.
 
-import { el, guard } from '../dom';
+import { el } from '../dom';
 import { state } from '../state';
+import { onEdit } from './fields';
 import { select } from './selection';
+
+let rebuilding = false;
 
 /** A selectable entry in the side panel. */
 export function card(className: string, key: string, label: string, ...children: Node[]) {
   const name = el('button', { className: 'card-name', textContent: label, title: 'Highlight in the 3D view' });
   name.onclick = () => select(state.selected === key ? null : key);
 
+  // The fields of an unselected card are hidden, and replaceCards() cannot give the focus back to a hidden field.
   const box = el('div', { className: `card ${className}` }, name, ...children);
   box.dataset.key = key;
-  box.classList.toggle('selected', key === state.selected); // hidden fields cannot take the focus back
+  box.classList.toggle('selected', key === state.selected);
 
   // Working on an item's settings selects it too.
-  const activate = (e: Event) => {
+  const activate = (event: Event) => {
     // A click that rebuilt the list still reaches the card it replaced.
-    if (e.target !== name && state.selected !== key && box.isConnected && !rebuilding) {
+    if (event.target !== name && state.selected !== key && box.isConnected && !rebuilding) {
       select(key);
     }
   };
   box.addEventListener('click', activate);
-  box.addEventListener('focusin', activate);
+  box.addEventListener('focusin', (event) => {
+    // Pressing a button focuses it too. Selecting now could close a card above and move the button away before the
+    // release, which would lose the click. Buttons focused by the mouse do not match :focus-visible.
+    if (event.target instanceof Element && event.target.matches(':focus-visible')) {
+      activate(event);
+    }
+  });
   return box;
 }
-
-let rebuilding = false;
 
 /** Rebuilds a list, keeping the keyboard focus in the same place. */
 export function replaceCards(list: HTMLElement, cards: HTMLElement[]) {
@@ -36,30 +44,36 @@ export function replaceCards(list: HTMLElement, cards: HTMLElement[]) {
 
   rebuilding = true; // giving the focus back is not the user picking a card
   if (focused >= 0) {
-    controls()[focused]?.focus({ preventScroll: true });
+    const control = controls()[focused];
+    control?.focus({ preventScroll: true });
+    if (control instanceof HTMLInputElement) {
+      control.select(); // as Tab does, so that typing replaces the old value
+    }
   }
   rebuilding = false;
 }
 
 /** A labelled row of number boxes. `scale` converts to the displayed unit. */
 export function numbers(label: string, values: number[], scale: number, change: (next: number[]) => void) {
-  return el(
-    'div',
-    { className: 'numbers' },
-    label,
-    ...values.map((value, axis) => {
-      const input = el('input', { type: 'number', step: 'any', ariaLabel: values.length > 1 ? `${label} ${'xyz'[axis]}` : label });
-      input.value = String(+(value * scale).toFixed(4));
-      input.onchange = () =>
-        // Once Tab has moved the focus on, so that rebuilding the list keeps it.
-        setTimeout(
-          guard(() => {
-            if (input.value !== '') {
-              change(values.map((v, i) => (i === axis ? Number(input.value) / scale : v)));
-            }
-          }),
-        );
-      return input;
-    }),
-  );
+  let latest = values; // with the edits made so far, as a second box can change before the first edit rebuilds the row
+
+  const inputs = values.map((value, axis) => {
+    const ariaLabel = values.length > 1 ? `${label} ${'xyz'[axis]}` : label;
+    const input = el('input', { type: 'number', step: 'any', ariaLabel });
+    const shown = String(+(value * scale).toFixed(4));
+    input.value = shown;
+
+    onEdit(input, () => {
+      if (input.value === '') {
+        input.value = shown;
+        throw new Error(`${ariaLabel} needs a number.`);
+      }
+      const next = [...latest];
+      next[axis] = Number(input.value) / scale;
+      change(next);
+      latest = next;
+    });
+    return input;
+  });
+  return el('div', { className: 'numbers' }, label, ...inputs);
 }

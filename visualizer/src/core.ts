@@ -43,7 +43,7 @@ export interface Plan {
   peaks: Record<'velocity' | 'acceleration' | 'voltage' | 'statorCurrent' | 'supplyCurrent', Float64Array>;
 }
 
-export interface PlanRequest {
+interface PlanRequest {
   start: number[];
   startVelocity?: number[]; // omitted means zero
   startAcceleration?: number[]; // omitted means unknown
@@ -55,9 +55,9 @@ export interface Planner {
   joints(): Joint[];
   bodies(): string[];
   shapes(): CollisionShape[];
-  poses(q: number[]): Float64Array;
+  poses(position: number[]): Float64Array;
   checkedPairs(): string[]; // "body/shape and body/shape"
-  contacts(q: number[]): Contact[];
+  contacts(position: number[]): Contact[];
   plan(request: PlanRequest, period: number): Plan;
   delete(): void;
 }

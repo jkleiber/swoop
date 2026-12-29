@@ -6,87 +6,100 @@ import { basename, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parse } from 'jsonc-parser';
 
-const MAX_SIZE = 4 << 20;
+const MAX_SIZE = 4 << 20; // bytes in a request, which holds the configuration twice
 
-export function robots(dir = process.env.SWOOP_ROBOTS ?? fileURLToPath(new URL('../examples', import.meta.url))) {
-  dir = resolve(dir);
+const EXAMPLES = fileURLToPath(new URL('../examples', import.meta.url));
 
-  // The robots in the folder, with the names of their CAD files.
+/** The JSON in a request, or undefined if it is too large. */
+async function readBody(request) {
+  let size = 0;
+  const chunks = [];
+  for await (const chunk of request) {
+    // Read on without keeping it, as closing the connection early can lose the reply that says why.
+    size += chunk.length;
+    if (size <= MAX_SIZE) {
+      chunks.push(chunk);
+    }
+  }
+  return size > MAX_SIZE ? undefined : JSON.parse(Buffer.concat(chunks).toString('utf8'));
+}
+
+/** Whether a request comes from this page. Other web sites open in the same browser must not be able to write here. */
+function isSameOrigin({ headers }) {
+  // Browsers send "null" for pages without an origin, such as local files.
+  return URL.canParse(headers.origin) && new URL(headers.origin).host === headers.host;
+}
+
+function isRobotConfig(text) {
+  const errors = [];
+  const value = parse(text.replace(/^\uFEFF/, ''), errors); // a byte order mark is not JSON, but the core accepts it
+  return errors.length === 0 && Array.isArray(value?.stages);
+}
+
+export function robots(location = process.env.SWOOP_ROBOTS ?? EXAMPLES) {
+  const folder = resolve(location);
+  const cadFolder = (robotName) => `cad/${robotName.slice(0, -'.json'.length)}`;
+
+  /** The robots in the folder, with the names of their CAD files. */
   async function list() {
-    const names = (await readdir(dir)).filter((f) => f.endsWith('.json')).sort();
+    const names = (await readdir(folder)).filter((file) => file.endsWith('.json')).sort();
     return Promise.all(
       names.map(async (name) => {
-        const entries = await readdir(`${dir}/cad/${name.slice(0, -5)}`, { withFileTypes: true }).catch(() => []);
-        return { name, cad: entries.filter((e) => e.isFile()).map((e) => e.name) };
+        const entries = await readdir(`${folder}/${cadFolder(name)}`, { withFileTypes: true }).catch(() => []);
+        const files = entries.filter((entry) => entry.isFile());
+        return { name, cad: files.map((entry) => entry.name) };
       }),
     );
   }
 
-  // Reads a request's JSON, or null if it is too large.
-  async function body(req) {
-    let size = 0;
-    const chunks = [];
-    for await (const chunk of req) {
-      size += chunk.length;
-      if (size > MAX_SIZE) {
-        return null;
-      }
-      chunks.push(chunk);
-    }
-    return JSON.parse(Buffer.concat(chunks).toString('utf8'));
-  }
-
   let writing = Promise.resolve(); // one at a time, so that check and write stay together
 
-  // Handles GET / (list), GET a file, and PUT a configuration.
-  async function handle(req, res) {
+  // GET / lists the robots, GET reads a configuration or CAD file, and PUT replaces a configuration.
+  async function handle(request, response) {
     const send = (status, value, type = 'application/json') => {
-      res.writeHead(status, { 'content-type': type, 'cache-control': 'no-store' });
-      res.end(type === 'application/json' ? JSON.stringify(value) : value);
+      response.writeHead(status, { 'content-type': type, 'cache-control': 'no-store' });
+      response.end(type === 'application/json' ? JSON.stringify(value) : value);
     };
 
-    const path = decodeURIComponent(new URL(req.url, 'http://x').pathname).slice(1);
+    const path = decodeURIComponent(new URL(request.url, 'http://localhost').pathname).slice(1);
     const all = await list();
-    if (req.method === 'GET' && path === '') {
-      return send(200, { folder: basename(dir), robots: all });
+    if (request.method === 'GET' && path === '') {
+      return send(200, { folder: basename(folder), robots: all });
     }
 
     // Only names from the listing are ever opened, so paths cannot leave the folder.
-    const robot = all.find((r) => r.name === path);
-    if (req.method === 'GET') {
-      if (robot) {
-        return send(200, { text: await readFile(`${dir}/${path}`, 'utf8') });
-      }
-      const owner = all.find((r) => r.cad.some((f) => path === `cad/${r.name.slice(0, -5)}/${f}`));
-      if (owner) {
-        return send(200, await readFile(`${dir}/${path}`), 'application/octet-stream');
-      }
+    const isRobot = all.some((robot) => robot.name === path);
+    if (request.method === 'GET' && isRobot) {
+      return send(200, { text: await readFile(`${folder}/${path}`, 'utf8') });
+    }
+    const cadPaths = all.flatMap((robot) => robot.cad.map((file) => `${cadFolder(robot.name)}/${file}`));
+    if (request.method === 'GET' && cadPaths.includes(path)) {
+      return send(200, await readFile(`${folder}/${path}`), 'application/octet-stream');
     }
 
-    if (req.method === 'PUT' && robot) {
-      // Other web sites open in the same browser must not be able to write here.
-      if (!req.headers.origin || new URL(req.headers.origin).host !== req.headers.host) {
+    if (request.method === 'PUT' && isRobot) {
+      if (!isSameOrigin(request)) {
         return send(403, { error: 'wrong origin' });
       }
-
-      // Reject text that does not parse or has no stages.
-      const { base, text } = (await body(req)) ?? {};
-      const errors = [];
+      const body = await readBody(request);
+      if (body === undefined) {
+        return send(413, { error: 'the configuration is too large' });
+      }
+      const { base, text } = body ?? {};
       if (typeof base !== 'string' || typeof text !== 'string') {
         return send(400, { error: 'expected base and text' });
       }
-      const value = parse(text, errors);
-      if (errors.length || !Array.isArray(value?.stages)) {
+      if (!isRobotConfig(text)) {
         return send(400, { error: 'not a robot configuration' });
       }
 
-      // Write only if the file still equals `base`. Otherwise return 409 with its current text.
+      // `base` is what the page last read. If the file is no longer that, return its text for the user to decide.
       const write = writing.then(async () => {
-        const current = await readFile(`${dir}/${path}`, 'utf8');
+        const current = await readFile(`${folder}/${path}`, 'utf8');
         if (current !== base) {
           return send(409, { text: current });
         }
-        await writeFile(`${dir}/${path}`, text);
+        await writeFile(`${folder}/${path}`, text);
         send(200, {});
       });
       writing = write.catch(() => {});
@@ -95,14 +108,14 @@ export function robots(dir = process.env.SWOOP_ROBOTS ?? fileURLToPath(new URL('
     send(404, { error: 'not found' });
   }
 
-  // Registers the handler. Unexpected errors return only their code, not local paths.
+  // Unexpected errors return only their code, as messages can hold local paths.
   const install = (server) => {
-    server.middlewares.use('/robots', (req, res) => {
-      handle(req, res).catch((e) => {
-        if (!res.headersSent) {
-          res.writeHead(500, { 'content-type': 'application/json' });
+    server.middlewares.use('/robots', (request, response) => {
+      handle(request, response).catch((error) => {
+        if (!response.headersSent) {
+          response.writeHead(500, { 'content-type': 'application/json' });
         }
-        res.end(JSON.stringify({ error: e.code ?? 'failed' }));
+        response.end(JSON.stringify({ error: error.code ?? 'failed' }));
       });
     });
   };

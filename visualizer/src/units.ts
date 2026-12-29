@@ -4,13 +4,12 @@ import type { Joint } from './core';
 
 export const DEGREES = 180 / Math.PI;
 
-/** Keeps x within the range of a joint. */
-export const clamp = (x: number, j: Joint) => Math.min(Math.max(x, j.lower), j.upper);
+/** Keeps a value within the range of a joint. */
+export const clamp = (value: number, joint: Joint) => Math.min(Math.max(value, joint.lower), joint.upper);
 
-export const format = (x: number, j: Joint) => {
-  if (j.type === 'linear') {
-    return `${x.toFixed(3)} m`;
+export const format = (value: number, joint: Joint) => {
+  if (joint.type === 'linear') {
+    return `${value.toFixed(3)} m`;
   }
-  const degrees = (x * 180) / Math.PI;
-  return `${degrees.toFixed(1)}°`;
+  return `${(value * DEGREES).toFixed(1)}°`;
 };

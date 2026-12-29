@@ -4,16 +4,20 @@ import type { Plan } from './core';
 import { $, el } from './dom';
 import { state } from './state';
 
+const NO_PLAN = 'Set a goal, then move to it.'; // also in index.html
+
+const milliseconds = (seconds: number) => `${(seconds * 1000).toFixed(0)} ms`;
+
 /** Says over the 3D view, which is always on screen, that there is no plan and why. */
-export function showRefusal(p: Plan, moving: boolean) {
+export function showRefusal(plan: Plan, moving: boolean) {
   state.refused = true;
-  const title = p.status === 'timeout' ? 'No trajectory found in time' : 'No feasible trajectory';
-  const reason = (p.message || p.status).replace(/^ran out of time: /, '');
+  const title = plan.status === 'timeout' ? 'No trajectory found in time' : 'No feasible trajectory';
+  const reason = (plan.message || plan.status).replace(/^ran out of time: /, '');
   const outcome = moving ? 'Finishing the previous move.' : 'The arm has not moved.';
   $('infeasible').replaceChildren(el('strong', { textContent: title }), `${reason}. ${outcome}`);
   $('infeasible').hidden = false;
 
-  $('status').textContent = `${title} (after ${(p.solveTime * 1000).toFixed(0)} ms).`;
+  $('status').textContent = `${title} (after ${milliseconds(plan.solveTime)}).`;
   $('status').className = 'bad';
 }
 
@@ -26,51 +30,62 @@ export function clearRefusal() {
   $('infeasible').hidden = true;
   $('status').className = '';
   if (!state.plan?.ok) {
-    $('status').textContent = 'Set a goal, then move to it.';
+    $('status').textContent = NO_PLAN;
   }
 }
 
 export function showPlan() {
-  const ok = state.plan?.ok ?? false;
+  const { plan } = state;
+  const canPlay = plan?.ok ?? false;
   const time = $<HTMLInputElement>('time');
-  $<HTMLButtonElement>('play').disabled = !ok;
-  time.disabled = !ok;
-  time.max = String(state.plan?.duration || 1);
+  $<HTMLButtonElement>('play').disabled = !canPlay;
+  time.disabled = !canPlay;
+  time.max = String(plan?.duration || 1);
   time.value = '0';
   $('time-out').textContent = '0.00 s';
-  $('peaks').hidden = !ok;
+  $('peaks').hidden = !canPlay;
 
-  if (!state.plan) {
-    $('status').textContent = 'Set a goal, then move to it.';
+  if (!plan) {
+    $('status').textContent = NO_PLAN;
     return;
   }
-  if (state.plan.duration === 0) {
-    $('status').textContent = 'Already at the goal.';
-  } else {
-    const solve = (state.plan.solveTime * 1000).toFixed(0);
-    let summary = `${state.plan.duration.toFixed(2)} s move, planned in ${solve} ms.`;
-    if (state.plan.closestPair && state.plan.minDistance < 0.05) {
-      const gap = (state.plan.minDistance * 1000).toFixed(0);
-      summary += ` Closest approach ${gap} mm, between ${state.plan.closestPair}.`;
-    }
-    $('status').textContent = summary;
+  $('status').textContent = summarize(plan);
+  showPeaks(plan);
+}
+
+function summarize(plan: Plan) {
+  if (plan.duration === 0) {
+    return 'Already at the goal.';
   }
+  const summary = `${plan.duration.toFixed(2)} s move, planned in ${milliseconds(plan.solveTime)}.`;
 
-  // Columns of the peaks table. Leave out columns that are zero for every joint.
+  // Beyond 50 mm the closest approach is of no interest.
+  if (!plan.closestPair || plan.minDistance >= 0.05) {
+    return summary;
+  }
+  const gap = (plan.minDistance * 1000).toFixed(0);
+  return `${summary} Closest approach ${gap} mm, between ${plan.closestPair}.`;
+}
+
+function showPeaks({ peaks }: Plan) {
   const columns = [
-    ['Speed', state.plan.peaks.velocity],
-    ['Accel', state.plan.peaks.acceleration],
-    ['Volts', state.plan.peaks.voltage],
-    ['Stator', state.plan.peaks.statorCurrent],
-    ['Supply', state.plan.peaks.supplyCurrent],
-  ] as const;
-  const used = columns.filter(([, v]) => v.some((x) => x > 0));
+    { title: 'Speed', ratios: peaks.velocity },
+    { title: 'Accel', ratios: peaks.acceleration },
+    { title: 'Volts', ratios: peaks.voltage },
+    { title: 'Stator', ratios: peaks.statorCurrent },
+    { title: 'Supply', ratios: peaks.supplyCurrent },
+  ];
 
-  const heading = el('tr', {}, el('th', { textContent: 'Peak, % of limit' }), ...used.map(([n]) => el('th', { textContent: n })));
-  const percent = (x: number) => (x > 0 ? String(Math.round(x * 100)) : '–');
-  const rows = state.joints.map((j, i) => {
-    const cells = used.map(([, v]) => el('td', { textContent: percent(v[i]) }));
-    return el('tr', {}, el('th', { textContent: j.name }), ...cells);
+  // Without a motor model the electrical columns are all zero.
+  const used = columns.filter(({ ratios }) => ratios.some((ratio) => ratio > 0));
+
+  const titles = used.map(({ title }) => el('th', { textContent: title }));
+  const heading = el('tr', {}, el('th', { textContent: 'Peak, % of limit' }), ...titles);
+
+  const percent = (ratio: number) => (ratio > 0 ? String(Math.round(ratio * 100)) : '–');
+  const rows = state.joints.map((joint, i) => {
+    const cells = used.map(({ ratios }) => el('td', { textContent: percent(ratios[i]) }));
+    return el('tr', {}, el('th', { textContent: joint.name }), ...cells);
   });
   $('peaks').replaceChildren(el('thead', {}, heading), el('tbody', {}, ...rows));
 }

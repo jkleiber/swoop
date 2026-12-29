@@ -1,44 +1,36 @@
-// The "Collisions" section, and the poses in the 3D view that it describes.
+// The "Collisions" section.
 
+import type { Contact } from '../core';
 import { $, el, guard } from '../dom';
 import { editConfig } from '../robot';
-import { state, view } from '../state';
 
-export function refresh() {
-  // Find contacts at the current pose, and at the goal if it differs.
-  const contacts = state.planner.contacts(state.current);
-  const atGoal = state.current.every((x, i) => Math.abs(x - state.goal[i]) < 1e-6);
-  const goalContacts = atGoal ? [] : state.planner.contacts(state.goal);
-  view.setPose(state.planner.poses(state.current), contacts);
-  view.setGoal(atGoal ? null : state.planner.poses(state.goal), state.refused || goalContacts.some((c) => c.distance <= 0));
+/** Lists the pairs in contact at the current pose, then those only in contact at the goal. */
+export function buildContacts(contacts: Contact[], goalContacts: Contact[]) {
+  const listed = new Set(contacts.map((contact) => contact.name));
+  const onlyAtGoal = goalContacts.filter((contact) => !listed.has(contact.name));
+  const rows = [...contacts.map((contact) => contactRow(contact, '')), ...onlyAtGoal.map((contact) => contactRow(contact, 'At the goal: '))];
 
-  // Merge both lists, keeping the first entry for each pair.
-  const here = contacts.map((c) => ({ ...c, where: '' }));
-  const there = goalContacts.map((c) => ({ ...c, where: 'At the goal: ' }));
-  const rows = [...here, ...there].filter((c, i, all) => all.findIndex((o) => o.name === c.name) === i);
   $('contact-count').textContent = rows.length ? `(${rows.length})` : ''; // seen when collapsed too
   if (!rows.length) {
-    $('contacts').replaceChildren(el('p', { className: 'muted', textContent: 'Clear at the current pose and the goal.' }));
-    return;
+    rows.push(el('p', { className: 'muted', textContent: 'Clear at the current pose and the goal.' }));
   }
+  $('contacts').replaceChildren(...rows);
+}
 
-  $('contacts').replaceChildren(
-    ...rows.map((c) => {
-      const millimetres = (Math.abs(c.distance) * 1000).toFixed(0);
-      const gap = c.distance < 0 ? `overlap by ${millimetres} mm` : `${millimetres} mm apart, inside the margin`;
+function contactRow({ name, shapeA, distance }: Contact, where: string): HTMLElement {
+  const millimetres = (Math.abs(distance) * 1000).toFixed(0);
+  const gap = distance < 0 ? `overlap by ${millimetres} mm` : `${millimetres} mm apart, inside the margin`;
 
-      const ignore = el('button', { className: 'small', textContent: 'Ignore pair', title: 'Never check these two shapes against each other' });
-      ignore.onclick = guard(() =>
-        editConfig((cfg) => {
-          // "body/shape and body/shape", where a shape's own name may contain " and ".
-          const a = `${c.name.split('/')[0]}/${c.shapeA}`;
-          const b = c.name.slice(a.length + ' and '.length);
-          cfg.collision ??= {};
-          cfg.collision.ignore ??= [];
-          cfg.collision.ignore.push([a, b]);
-        }),
-      );
-      return el('div', { className: 'contact' }, el('span', { textContent: `${c.where}${c.name} ${gap}` }), ignore);
+  const ignore = el('button', { className: 'small', textContent: 'Ignore pair', title: 'Never check these two shapes against each other' });
+  ignore.onclick = guard(() =>
+    editConfig((config) => {
+      // "body/shape and body/shape", where a shape's own name may contain " and ".
+      const first = `${name.split('/')[0]}/${shapeA}`;
+      const second = name.slice(first.length + ' and '.length);
+      config.collision ??= {};
+      config.collision.ignore ??= [];
+      config.collision.ignore.push([first, second]);
     }),
   );
+  return el('div', { className: 'contact' }, el('span', { textContent: `${where}${name} ${gap}` }), ignore);
 }

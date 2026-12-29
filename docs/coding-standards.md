@@ -102,6 +102,17 @@ The C++ checks use clang-format and clang-tidy, set up in `.clang-format` and `.
 Editors that use clangd show most of these problems as you type, but `ctest` is the full check. See
 [Editor setup](../README.md#editor-setup).
 
+### Before each commit
+
+`./scripts/setup-hooks.sh` makes git run the quick checks before each commit. It has to be run once in each clone. The
+checks depend on which files are being committed:
+
+- **C++**: the build, unit tests and formatting, and clang-tidy on the `.cpp` files being committed
+- **Java**: Checkstyle
+- **Visualizer**: Biome, types and the tests that need no browser
+
+A check whose tools are not set up is skipped with a message. `git commit --no-verify` skips them all.
+
 ### On pull requests
 
 `.github/workflows/checks.yml` runs all of these checks and every test on each pull request. Its last job,

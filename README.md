@@ -64,6 +64,11 @@ first.
 `bindings/jni` also needs a JDK, from `JAVA_HOME` or WPILib. `bindings/wasm` needs Emscripten, from
 `./scripts/setup-emsdk.sh`.
 
+### Checks before each commit
+
+`./scripts/setup-hooks.sh` makes git run the quick checks before each commit. See the
+[coding standards](docs/coding-standards.md#before-each-commit).
+
 ## Java
 
 ```sh

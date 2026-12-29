@@ -1,0 +1,93 @@
+#!/usr/bin/env bash
+# Runs the quick checks for the kinds of file being committed, side by side. Pull requests run all of them.
+# Turn it on with scripts/setup-hooks.sh. Skip it once with `git commit --no-verify`.
+# It checks the files as they are on disk, including changes that are not staged.
+set -uo pipefail
+cd "$(git rev-parse --show-toplevel)" || exit 1
+
+staged=$(git diff --cached --name-only --no-renames)
+unset "${!GIT_@}" # set by git for the hook, and would confuse any git that the checks run
+
+is_staged() {
+  grep -qE "$1" <<< "$staged"
+}
+
+logs=$(mktemp -d)
+trap 'rm -rf "$logs"' EXIT
+names=()
+jobs=()
+
+# start <name> <command...>: runs a check in the background, and keeps what it prints.
+start() {
+  names+=("$1")
+  "${@:2}" > "$logs/${#jobs[@]}" 2>&1 &
+  jobs+=($!)
+}
+
+skip() {
+  echo "pre-commit: skipped $1: $2" >&2
+}
+
+# The build comes first, as clang-tidy has to see the current files and compile commands.
+check_cpp() {
+  cmake --build build --parallel || return 1
+
+  # clang-tidy is slow, so check only the .cpp files being committed.
+  local tests='^Format$' source
+  while read -r source; do
+    tests+="|^Tidy\.${source//./\\.}\$"
+  done < <(grep -E '^(core|bindings)/.*\.cpp$' <<< "$staged")
+
+  ctest --test-dir build -LE lint --output-on-failure --parallel 8 &&
+    ctest --test-dir build -L lint -R "$tests" --output-on-failure --parallel 8
+}
+
+check_java() {
+  cd java && ./gradlew --quiet checkstyleMain checkstyleTest
+}
+
+check_visualizer() {
+  cd visualizer && npm run lint && npx tsc --noEmit && node --test test/patch.test.mjs
+}
+
+if is_staged '^(core|bindings|cmake)/|^CMakeLists\.txt$|^\.clang-(format|tidy)$'; then
+  if [ -f build/CMakeCache.txt ] && [ -x .tools/clang/bin/clang-tidy ]; then
+    start 'C++' check_cpp
+  else
+    skip 'C++' 'run scripts/setup-ide.sh first'
+  fi
+fi
+
+if is_staged '^java/'; then
+  # Without a JDK of its own, use the newest one that came with WPILib.
+  if [ -z "${JAVA_HOME:-}" ] && ! command -v java > /dev/null; then
+    for jdk in ~/wpilib/*/jdk; do
+      [ -d "$jdk" ] && export JAVA_HOME=$jdk
+    done
+  fi
+  if [ -n "${JAVA_HOME:-}" ] || command -v java > /dev/null; then
+    start 'Java' check_java
+  else
+    skip 'Java' 'set JAVA_HOME to a JDK first'
+  fi
+fi
+
+if is_staged '^visualizer/'; then
+  if [ -d visualizer/node_modules ] && [ -d visualizer/src/wasm ]; then
+    start 'Visualizer' check_visualizer
+  else
+    skip 'Visualizer' 'run "npm ci" and "npm run wasm" in visualizer/ first'
+  fi
+fi
+
+failed=0
+for i in "${!jobs[@]}"; do
+  if wait "${jobs[$i]}"; then
+    echo "pre-commit: ${names[$i]} passed" >&2
+  else
+    failed=1
+    cat "$logs/$i" >&2
+    echo "pre-commit: ${names[$i]} FAILED" >&2
+  fi
+done
+exit "$failed"

@@ -82,7 +82,7 @@ export async function startApp() {
 
 function helpers(page, folder, url) {
   const open = async (viewport = {}) => {
-    await page.setViewport({ width: 1390, height: 800, ...viewport });
+    await page.setViewport({ width: 1420, height: 800, ...viewport });
     await page.goto(url);
     await page.waitForSelector('body[data-ready]', { timeout: 20000 });
   };
@@ -129,7 +129,7 @@ function helpers(page, folder, url) {
   const highlighted = async () => {
     await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
 
-    const png = await page.screenshot({ encoding: 'base64', clip: { x: 460, y: 0, width: 930, height: 800 } });
+    const png = await page.screenshot({ encoding: 'base64', clip: { x: 490, y: 0, width: 930, height: 800 } });
     return page.evaluate(async (data) => {
       const image = await createImageBitmap(await (await fetch(`data:image/png;base64,${data}`)).blob());
       const context = new OffscreenCanvas(image.width, image.height).getContext('2d');

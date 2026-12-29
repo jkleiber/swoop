@@ -10,6 +10,7 @@ joints. Describe the arm once in JSON, then use it from C++, Java or the browser
 | `visualizer/` | Browser app running the same C++ core as WebAssembly, with CAD import |
 | `bindings/` | The JNI and WebAssembly glue |
 | `examples/` | Arm configurations; format in [docs/configuration.md](docs/configuration.md) |
+| `docs/` | [Configuration format](docs/configuration.md), [C++ architecture](docs/architecture.md) and [coding standards](docs/coding-standards.md) |
 
 ## Core
 
@@ -146,21 +147,3 @@ Limitations:
 
 STEP import uses [occt-import-js](https://github.com/kovacsv/occt-import-js) (LGPL-2.1), loaded as a
 separate file by the visualizer only.
-
-## Code style
-
-- Every `if`, `else` and loop has braces, with its body on its own line.
-- One step per statement: no nested `? :`, no assignment inside an expression. Name the parts of a long
-  condition or formula.
-- A blank line between blocks of code.
-- Comments are concise and tell the reader something the code does not: a reason, unit, threshold,
-  assumption or non-obvious step. Leave out comments that only label the code below.
-
-The test suites check the first rule everywhere. They also check the second in TypeScript and JavaScript,
-and all of it but nested `? :` in Java:
-
-| | Checked by | Fix with |
-| --- | --- | --- |
-| C++ | `ctest`, if clang-format is installed | `clang-format -i <files>` |
-| TypeScript, JavaScript | `npm test` or `npm run lint` | `npm run lint:fix` |
-| Java | `./gradlew build` | by hand |

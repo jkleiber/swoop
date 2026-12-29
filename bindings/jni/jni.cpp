@@ -11,48 +11,50 @@ namespace {
 
 std::string toString(JNIEnv* env, jbyteArray utf8) {
   std::string out(env->GetArrayLength(utf8), '\0');
-  env->GetByteArrayRegion(utf8, 0, static_cast<jsize>(out.size()), reinterpret_cast<jbyte*>(out.data()));
+  env->GetByteArrayRegion(utf8, 0, static_cast<jsize>(out.size()),
+                          reinterpret_cast<jbyte*>(out.data()));
   return out;
 }
 
-VecX toVector(JNIEnv* env, jdoubleArray a) {
-  if (!a) {
+VecX toVector(JNIEnv* env, jdoubleArray array) {
+  if (!array) {
     return {};
   }
-  VecX v(env->GetArrayLength(a));
-  env->GetDoubleArrayRegion(a, 0, static_cast<jsize>(v.size()), v.data());
-  return v;
+  VecX vector(env->GetArrayLength(array));
+  env->GetDoubleArrayRegion(array, 0, static_cast<jsize>(vector.size()), vector.data());
+  return vector;
 }
 
 jdoubleArray toArray(JNIEnv* env, const double* data, size_t size) {
-  jdoubleArray a = env->NewDoubleArray(static_cast<jsize>(size));
-  if (a) {
-    env->SetDoubleArrayRegion(a, 0, static_cast<jsize>(size), data);
+  jdoubleArray array = env->NewDoubleArray(static_cast<jsize>(size));
+  if (array) {
+    env->SetDoubleArrayRegion(array, 0, static_cast<jsize>(size), data);
   }
-  return a;
+  return array;
 }
 
 // UTF-8 bytes, because JNI strings use a different "modified" encoding.
-jbyteArray toBytes(JNIEnv* env, const std::string& s) {
-  jbyteArray a = env->NewByteArray(static_cast<jsize>(s.size()));
-  if (a) {
-    env->SetByteArrayRegion(a, 0, static_cast<jsize>(s.size()), reinterpret_cast<const jbyte*>(s.data()));
+jbyteArray toBytes(JNIEnv* env, const std::string& text) {
+  jbyteArray array = env->NewByteArray(static_cast<jsize>(text.size()));
+  if (array) {
+    env->SetByteArrayRegion(array, 0, static_cast<jsize>(text.size()),
+                            reinterpret_cast<const jbyte*>(text.data()));
   }
-  return a;
+  return array;
 }
 
-// Runs `f`, turning C++ exceptions into Java ones.
+// Runs `action`, turning C++ exceptions into Java ones.
 template <class F>
-auto guarded(JNIEnv* env, F&& f) -> decltype(f()) {
+auto guarded(JNIEnv* env, F&& action) -> decltype(action()) {
   const char* type = "java/lang/IllegalStateException";
   std::string message;
   try {
-    return f();
-  } catch (const std::invalid_argument& e) {
+    return action();
+  } catch (const std::invalid_argument& error) {
     type = "java/lang/IllegalArgumentException";
-    message = e.what();
-  } catch (const std::exception& e) {
-    message = e.what();
+    message = error.what();
+  } catch (const std::exception& error) {
+    message = error.what();
   } catch (...) {
     message = "unknown native error";
   }
@@ -68,10 +70,11 @@ const Planner& planner(jlong handle) { return *reinterpret_cast<const Planner*>(
 
 extern "C" {
 
-JNIEXPORT jlong JNICALL Java_io_github_jkleiber_swoop_Native_create(JNIEnv* env, jclass, jbyteArray json) {
+JNIEXPORT jlong JNICALL Java_io_github_jkleiber_swoop_Native_create(JNIEnv* env, jclass,
+                                                                    jbyteArray json) {
   return guarded(env, [&]() -> jlong {
-    Config c = parseConfig(toString(env, json));
-    return reinterpret_cast<jlong>(new Planner(std::move(c.model), c.options));
+    Config config = parseConfig(toString(env, json));
+    return reinterpret_cast<jlong>(new Planner(std::move(config.model), config.options));
   });
 }
 
@@ -80,55 +83,58 @@ JNIEXPORT void JNICALL Java_io_github_jkleiber_swoop_Native_destroy(JNIEnv*, jcl
 }
 
 // Newline-separated names: joints, then a blank line, then collision pairs.
-JNIEXPORT jbyteArray JNICALL Java_io_github_jkleiber_swoop_Native_describe(JNIEnv* env, jclass, jlong handle) {
+JNIEXPORT jbyteArray JNICALL Java_io_github_jkleiber_swoop_Native_describe(JNIEnv* env, jclass,
+                                                                           jlong handle) {
   return guarded(env, [&] {
-    const RobotModel& m = planner(handle).model();
-    std::string s;
-    for (const Dof& d : m.dofs) {
-      s += d.name + "\n";
+    const RobotModel& model = planner(handle).model();
+    std::string text;
+    for (const Dof& dof : model.dofs) {
+      text += dof.name + "\n";
     }
-    s += "\n";
-    for (size_t i = 0; i < m.pairs.size(); ++i) {
-      s += m.pairName(static_cast<int>(i)) + "\n";
+    text += "\n";
+    for (size_t i = 0; i < model.pairs.size(); ++i) {
+      text += model.pairName(static_cast<int>(i)) + "\n";
     }
-    return toBytes(env, s);
+    return toBytes(env, text);
   });
 }
 
 // Flat [pair index, distance, ...].
-JNIEXPORT jdoubleArray JNICALL Java_io_github_jkleiber_swoop_Native_contacts(JNIEnv* env, jclass, jlong handle,
-                                                                             jdoubleArray position) {
+JNIEXPORT jdoubleArray JNICALL Java_io_github_jkleiber_swoop_Native_contacts(
+    JNIEnv* env, jclass, jlong handle, jdoubleArray position) {
   return guarded(env, [&] {
-    const RobotModel& m = planner(handle).model();
-    const VecX q = toVector(env, position);
-    if (q.size() != m.numDofs() || !q.allFinite()) {
-      throw std::invalid_argument("position needs " + std::to_string(m.numDofs()) + " finite values");
+    const RobotModel& model = planner(handle).model();
+    const VecX pose = toVector(env, position);
+    if (pose.size() != model.numDofs() || !pose.allFinite()) {
+      throw std::invalid_argument("position needs " + std::to_string(model.numDofs()) +
+                                  " finite values");
     }
 
     std::vector<double> out;
-    for (const auto& c : m.contacts(q)) {
-      out.insert(out.end(), {static_cast<double>(c.pair), c.distance});
+    for (const auto& contact : model.contacts(pose)) {
+      out.insert(out.end(), {static_cast<double>(contact.pair), contact.distance});
     }
     return toArray(env, out.data(), out.size());
   });
 }
 
 JNIEXPORT jobject JNICALL Java_io_github_jkleiber_swoop_Native_plan(
-    JNIEnv* env, jclass, jlong handle, jdoubleArray q0, jdoubleArray v0, jdoubleArray a0, jdoubleArray q1,
-    jdoubleArray v1, jdouble velocity_scale, jdouble acceleration_scale) {
+    JNIEnv* env, jclass, jlong handle, jdoubleArray start_position, jdoubleArray start_velocity,
+    jdoubleArray start_acceleration, jdoubleArray goal_position, jdoubleArray goal_velocity,
+    jdouble velocity_scale, jdouble acceleration_scale) {
   return guarded(env, [&]() -> jobject {
     // Convert the request. A null array becomes an empty vector, meaning "not given".
     PlanRequest req;
-    req.start_position = toVector(env, q0);
-    req.start_velocity = toVector(env, v0);
-    req.start_acceleration = toVector(env, a0);
-    req.goal_position = toVector(env, q1);
-    req.goal_velocity = toVector(env, v1);
+    req.start_position = toVector(env, start_position);
+    req.start_velocity = toVector(env, start_velocity);
+    req.start_acceleration = toVector(env, start_acceleration);
+    req.goal_position = toVector(env, goal_position);
+    req.goal_velocity = toVector(env, goal_velocity);
     req.velocity_scale = velocity_scale;
     req.acceleration_scale = acceleration_scale;
 
-    const PlanResult r = planner(handle).plan(req);
-    const MatX& c = r.trajectory.controlPoints();
+    const PlanResult result = planner(handle).plan(req);
+    const MatX& points = result.trajectory.controlPoints();
 
     // Build the Java result. A null return leaves the Java exception pending.
     jclass type = env->FindClass("io/github/jkleiber/swoop/Native$RawResult");
@@ -141,10 +147,11 @@ JNIEXPORT jobject JNICALL Java_io_github_jkleiber_swoop_Native_plan(
     }
 
     // The arguments follow the constructor signature above.
-    return env->NewObject(type, init, static_cast<jint>(r.status), toBytes(env, r.message),
-                          toArray(env, c.data(), static_cast<size_t>(c.size())), r.trajectory.dt(), r.solve_time,
-                          r.validation.min_distance, static_cast<jint>(r.validation.closest_pair),
-                          static_cast<jint>(r.iterations));
+    return env->NewObject(
+        type, init, static_cast<jint>(result.status), toBytes(env, result.message),
+        toArray(env, points.data(), static_cast<size_t>(points.size())),
+        result.trajectory.segmentTime(), result.solve_time, result.validation.min_distance,
+        static_cast<jint>(result.validation.closest_pair), static_cast<jint>(result.iterations));
   });
 }
 

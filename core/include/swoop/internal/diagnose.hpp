@@ -14,6 +14,6 @@ std::string percent(double ratio);
 // cheapest, so the limit its last attempt broke may have nothing to do with the
 // real problem.
 std::string diagnose(const RobotModel& model, const std::vector<Limits>& limits,
-                     const std::vector<double>& floors, const Boundary& bc);
+                     const std::vector<double>& floors, const Boundary& boundary);
 
 }  // namespace swoop

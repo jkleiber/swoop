@@ -17,6 +17,7 @@ joints. Describe the arm once in JSON, then use it from C++, Java or the browser
 Needs CMake 3.22+ and a C++20 compiler. Eigen, nlohmann/json and GoogleTest are downloaded.
 
 ```sh
+./scripts/setup-clang-tools.sh                  # once; lets ctest check formatting and naming
 cmake -S . -B build && cmake --build build --parallel
 ctest --test-dir build --parallel 8            # uses the robots in core/tests/robots, not examples/
 ./build/swoop_bench examples/elevator_arm.json

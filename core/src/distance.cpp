@@ -14,315 +14,324 @@ namespace swoop {
 namespace {
 
 struct Box {
-  Vec3 c;
-  Mat3 R;
-  Vec3 h;
+  Vec3 center;
+  Mat3 rotation;
+  Vec3 half;
 
-  // Furthest point along d; centred on edges/faces perpendicular to d.
-  Vec3 support(const Vec3& d) const {
-    Vec3 local = R.transpose() * d;
-    const double eps = 1e-9 * d.norm();
+  // Furthest point along the direction; centred on edges/faces perpendicular to it.
+  Vec3 support(const Vec3& direction) const {
+    Vec3 local = rotation.transpose() * direction;
+    const double eps = 1e-9 * direction.norm();
     for (int i = 0; i < 3; ++i) {
       if (local[i] > eps) {
-        local[i] = h[i];
+        local[i] = half[i];
       } else if (local[i] < -eps) {
-        local[i] = -h[i];
+        local[i] = -half[i];
       } else {
         local[i] = 0.0;
       }
     }
-    return c + R * local;
+    return center + rotation * local;
   }
-  double extent(const Vec3& d) const { return (R.transpose() * d).cwiseAbs().dot(h); }
-  int dims() const { return (h.array() > 0).count(); }
+  double extent(const Vec3& direction) const {
+    return (rotation.transpose() * direction).cwiseAbs().dot(half);
+  }
+  int dims() const { return (half.array() > 0).count(); }
 };
 
-void closestSegments(const Vec3& p1, const Vec3& q1, const Vec3& p2, const Vec3& q2, Vec3& c1,
-                     Vec3& c2) {
-  const Vec3 d1 = q1 - p1;
-  const Vec3 d2 = q2 - p2;
-  const Vec3 r = p1 - p2;
-  const double a = d1.squaredNorm();
-  const double e = d2.squaredNorm();
-  const double f = d2.dot(r);
+void closestSegments(const Vec3& start1, const Vec3& end1, const Vec3& start2, const Vec3& end2,
+                     Vec3& closest1, Vec3& closest2) {
+  const Vec3 direction1 = end1 - start1;
+  const Vec3 direction2 = end2 - start2;
+  const Vec3 offset = start1 - start2;
+  const double length1_sq = direction1.squaredNorm();
+  const double length2_sq = direction2.squaredNorm();
+  const double projection2 = direction2.dot(offset);
 
-  // Solve for the closest points p1 + s * d1 and p2 + t * d2.
-  constexpr double eps = 1e-14;
-  double s = 0;
-  double t = 0;
-  if (a <= eps && e <= eps) {
+  // Solve for how far along each segment its closest point is, from 0 (start) to 1 (end).
+  constexpr double kEps = 1e-14;
+  double fraction1 = 0;
+  double fraction2 = 0;
+  if (length1_sq <= kEps && length2_sq <= kEps) {
     // both points
-  } else if (a <= eps) {
-    t = std::clamp(f / e, 0.0, 1.0);
+  } else if (length1_sq <= kEps) {
+    fraction2 = std::clamp(projection2 / length2_sq, 0.0, 1.0);
   } else {
-    const double c = d1.dot(r);
-    if (e <= eps) {
-      s = std::clamp(-c / a, 0.0, 1.0);
+    const double projection1 = direction1.dot(offset);
+    if (length2_sq <= kEps) {
+      fraction1 = std::clamp(-projection1 / length1_sq, 0.0, 1.0);
     } else {
       // Closest points of the two infinite lines.
-      const double b = d1.dot(d2);
-      const double den = a * e - b * b;
-      const bool parallel = den <= 1e-12 * a * e;
+      const double alignment = direction1.dot(direction2);
+      const double determinant = length1_sq * length2_sq - alignment * alignment;
+      const bool parallel = determinant <= 1e-12 * length1_sq * length2_sq;
       if (parallel) {
-        s = 0.5;
+        fraction1 = 0.5;
       } else {
-        s = std::clamp((b * f - c * e) / den, 0.0, 1.0);
+        fraction1 = std::clamp((alignment * projection2 - projection1 * length2_sq) / determinant,
+                               0.0, 1.0);
       }
 
-      // Clamp t to [0, 1] and recompute s.
-      t = (b * s + f) / e;
-      if (t < 0) {
-        t = 0;
-        s = std::clamp(-c / a, 0.0, 1.0);
-      } else if (t > 1) {
-        t = 1;
-        s = std::clamp((b - c) / a, 0.0, 1.0);
+      // Clamp fraction2 to [0, 1] and recompute fraction1.
+      fraction2 = (alignment * fraction1 + projection2) / length2_sq;
+      if (fraction2 < 0) {
+        fraction2 = 0;
+        fraction1 = std::clamp(-projection1 / length1_sq, 0.0, 1.0);
+      } else if (fraction2 > 1) {
+        fraction2 = 1;
+        fraction1 = std::clamp((alignment - projection1) / length1_sq, 0.0, 1.0);
       }
     }
   }
 
-  c1 = p1 + s * d1;
-  c2 = p2 + t * d2;
+  closest1 = start1 + fraction1 * direction1;
+  closest2 = start2 + fraction2 * direction2;
 }
 
 struct Vertex {
-  Vec3 w, a, b;  // w = a - b
+  Vec3 difference, point_a, point_b;  // difference = point_a - point_b
 };
 
 // Point of the simplex closest to the origin. Tries every sub-simplex, which is
 // at most 15 tiny solves and avoids the usual region bookkeeping.
 // Reduces the simplex to the supporting vertices. Returns the closest point.
-Vec3 reduceSimplex(std::array<Vertex, 4>& s, int& n, std::array<double, 4>& bary) {
+Vec3 reduceSimplex(std::array<Vertex, 4>& simplex, int& count, std::array<double, 4>& weights) {
   // Best sub-simplex so far: its closest point, vertices and weights.
   double best = kInf;
-  Vec3 best_p = Vec3::Zero();
+  Vec3 best_point = Vec3::Zero();
   int best_mask = 1;
-  std::array<double, 4> best_l{};
-  for (int mask = 1; mask < (1 << n); ++mask) {
-    int idx[4];
-    int m = 0;
-    for (int i = 0; i < n; ++i) {
+  std::array<double, 4> best_weights{};
+  for (int mask = 1; mask < (1 << count); ++mask) {
+    int indices[4];
+    int size = 0;
+    for (int i = 0; i < count; ++i) {
       const bool included = (mask >> i) & 1;
       if (included) {
-        idx[m] = i;
-        ++m;
+        indices[size] = i;
+        ++size;
       }
     }
 
     // Weights that give the point closest to the origin.
-    std::array<double, 4> l{};
-    if (m == 1) {
-      l[0] = 1;
+    std::array<double, 4> trial_weights{};
+    if (size == 1) {
+      trial_weights[0] = 1;
     } else {
-      // Minimize |o + E x|: solve the normal equations of the edge vectors.
-      const Vec3& o = s[idx[0]].w;
-      const Vec3 e1 = s[idx[1]].w - o;
-      const double g11 = e1.squaredNorm();
-      const double r1 = -e1.dot(o);
-      if (m == 2) {
-        if (g11 <= 1e-24) {
+      // Minimize the distance from the origin to base plus a weighted sum of the edges,
+      // by solving the normal equations. gram holds the dot products of the edges.
+      const Vec3& base = simplex[indices[0]].difference;
+      const Vec3 edge1 = simplex[indices[1]].difference - base;
+      const double gram11 = edge1.squaredNorm();
+      const double target1 = -edge1.dot(base);
+      if (size == 2) {
+        if (gram11 <= 1e-24) {
           continue;
         }
-        l[1] = r1 / g11;
+        trial_weights[1] = target1 / gram11;
       } else {
-        const Vec3 e2 = s[idx[2]].w - o;
-        if (m == 3) {
-          const double g22 = e2.squaredNorm();
-          const double g12 = e1.dot(e2);
-          const double r2 = -e2.dot(o);
-          const double det = g11 * g22 - g12 * g12;
-          if (det <= 1e-12 * g11 * g22) {
+        const Vec3 edge2 = simplex[indices[2]].difference - base;
+        if (size == 3) {
+          const double gram22 = edge2.squaredNorm();
+          const double gram12 = edge1.dot(edge2);
+          const double target2 = -edge2.dot(base);
+          const double determinant = gram11 * gram22 - gram12 * gram12;
+          if (determinant <= 1e-12 * gram11 * gram22) {
             continue;  // degenerate; a subset covers it
           }
-          l[1] = (g22 * r1 - g12 * r2) / det;
-          l[2] = (g11 * r2 - g12 * r1) / det;
+          trial_weights[1] = (gram22 * target1 - gram12 * target2) / determinant;
+          trial_weights[2] = (gram11 * target2 - gram12 * target1) / determinant;
         } else {
-          const Vec3 e3 = s[idx[3]].w - o;
-          const Vec3 n23 = e2.cross(e3);
-          const double det = e1.dot(n23);
-          if (det * det <= 1e-12 * g11 * e2.squaredNorm() * e3.squaredNorm()) {
+          const Vec3 edge3 = simplex[indices[3]].difference - base;
+          const Vec3 normal23 = edge2.cross(edge3);
+          const double determinant = edge1.dot(normal23);
+          if (determinant * determinant <=
+              1e-12 * gram11 * edge2.squaredNorm() * edge3.squaredNorm()) {
             continue;
           }
-          l[1] = -o.dot(n23) / det;
-          l[2] = -o.dot(e3.cross(e1)) / det;
-          l[3] = -o.dot(e1.cross(e2)) / det;
+          trial_weights[1] = -base.dot(normal23) / determinant;
+          trial_weights[2] = -base.dot(edge3.cross(edge1)) / determinant;
+          trial_weights[3] = -base.dot(edge1.cross(edge2)) / determinant;
         }
       }
 
       // A negative weight means the closest point is outside this sub-simplex.
-      l[0] = 1 - l[1] - l[2] - l[3];
-      if (*std::min_element(l.begin(), l.begin() + m) < 0) {
+      trial_weights[0] = 1 - trial_weights[1] - trial_weights[2] - trial_weights[3];
+      if (*std::min_element(trial_weights.begin(), trial_weights.begin() + size) < 0) {
         continue;
       }
     }
 
-    Vec3 p = Vec3::Zero();
-    for (int i = 0; i < m; ++i) {
-      p += l[i] * s[idx[i]].w;
+    Vec3 point = Vec3::Zero();
+    for (int i = 0; i < size; ++i) {
+      point += trial_weights[i] * simplex[indices[i]].difference;
     }
-    const double d = p.squaredNorm();
-    if (d < best) {
-      best = d;
-      best_p = p;
+    const double distance_sq = point.squaredNorm();
+    if (distance_sq < best) {
+      best = distance_sq;
+      best_point = point;
       best_mask = mask;
-      best_l = l;
+      best_weights = trial_weights;
     }
   }
 
   // Keep only the vertices of the best sub-simplex.
-  int m = 0;
-  for (int i = 0; i < n; ++i) {
+  int kept = 0;
+  for (int i = 0; i < count; ++i) {
     const bool included = (best_mask >> i) & 1;
     if (included) {
-      s[m] = s[i];
-      ++m;
+      simplex[kept] = simplex[i];
+      ++kept;
     }
   }
-  n = m;
-  bary = best_l;
-  return best_p;
+  count = kept;
+  weights = best_weights;
+  return best_point;
 }
 
 // Returns the core distance, 0 if intersecting.
-double gjk(const Box& A, const Box& B, Vec3& pa, Vec3& pb) {
+double gjk(const Box& box_a, const Box& box_b, Vec3& closest_a, Vec3& closest_b) {
   // Start from the difference of the two centres.
-  std::array<Vertex, 4> s;
-  std::array<double, 4> bary{1, 0, 0, 0};
-  int n = 1;
-  s[0] = {A.c - B.c, A.c, B.c};
-  Vec3 v = s[0].w;
-  const double scale2 = std::max(v.squaredNorm(), A.h.squaredNorm() + B.h.squaredNorm());
+  std::array<Vertex, 4> simplex;
+  std::array<double, 4> weights{1, 0, 0, 0};
+  int count = 1;
+  simplex[0] = {box_a.center - box_b.center, box_a.center, box_b.center};
+  Vec3 closest = simplex[0].difference;
+  const double scale_sq =
+      std::max(closest.squaredNorm(), box_a.half.squaredNorm() + box_b.half.squaredNorm());
   for (int iter = 0; iter < 40; ++iter) {
     // Reaching the origin means the boxes intersect.
-    const double vv = v.squaredNorm();
-    if (vv <= 1e-18 * std::max(1.0, scale2)) {
+    const double distance_sq = closest.squaredNorm();
+    if (distance_sq <= 1e-18 * std::max(1.0, scale_sq)) {
       return 0;
     }
 
     // Take the support point towards the origin. Stop if it is no closer.
-    const Vec3 a = A.support(-v);
-    const Vec3 b = B.support(v);
-    const Vec3 w = a - b;
-    if (vv - v.dot(w) <= 1e-10 * vv) {
+    const Vec3 support_a = box_a.support(-closest);
+    const Vec3 support_b = box_b.support(closest);
+    const Vec3 support = support_a - support_b;
+    if (distance_sq - closest.dot(support) <= 1e-10 * distance_sq) {
       break;
     }
 
     // A repeated vertex means the search has converged.
     bool repeat = false;
-    for (int i = 0; i < n; ++i) {
-      repeat |= (s[i].w - w).squaredNorm() < 1e-24;
+    for (int i = 0; i < count; ++i) {
+      repeat |= (simplex[i].difference - support).squaredNorm() < 1e-24;
     }
-    if (repeat || n == 4) {
+    if (repeat || count == 4) {
       break;
     }
 
     // Add the vertex and reduce the simplex. Restore the old one if the distance did not shrink.
-    const auto old = s;
-    const auto old_bary = bary;
-    const int old_n = n;
-    s[n] = {w, a, b};
-    ++n;
-    const Vec3 next = reduceSimplex(s, n, bary);
-    if (next.squaredNorm() >= vv) {  // no progress at machine precision
-      s = old;
-      bary = old_bary;
-      n = old_n;
+    const auto old_simplex = simplex;
+    const auto old_weights = weights;
+    const int old_count = count;
+    simplex[count] = {support, support_a, support_b};
+    ++count;
+    const Vec3 next = reduceSimplex(simplex, count, weights);
+    if (next.squaredNorm() >= distance_sq) {  // no progress at machine precision
+      simplex = old_simplex;
+      weights = old_weights;
+      count = old_count;
       break;
     }
-    v = next;
+    closest = next;
   }
 
   // Closest point on each box: the weighted sum of its support points.
-  pa.setZero();
-  pb.setZero();
-  for (int i = 0; i < n; ++i) {
-    pa += bary[i] * s[i].a;
-    pb += bary[i] * s[i].b;
+  closest_a.setZero();
+  closest_b.setZero();
+  for (int i = 0; i < count; ++i) {
+    closest_a += weights[i] * simplex[i].point_a;
+    closest_b += weights[i] * simplex[i].point_b;
   }
-  return v.norm();
+  return closest.norm();
 }
 
 }  // namespace
 
 Shape Shape::sphere(std::string name, const Vec3& center, double radius) {
-  Shape s;
-  s.name = std::move(name);
-  s.pose.p = center;
-  s.radius = radius;
-  return s;
+  Shape shape;
+  shape.name = std::move(name);
+  shape.pose.translation = center;
+  shape.radius = radius;
+  return shape;
 }
 
-Shape Shape::capsule(std::string name, const Vec3& a, const Vec3& b, double radius) {
+Shape Shape::capsule(std::string name, const Vec3& start, const Vec3& end, double radius) {
   // A capsule is a box with length only along z, padded by the radius.
-  Shape s = sphere(std::move(name), 0.5 * (a + b), radius);
+  Shape shape = sphere(std::move(name), 0.5 * (start + end), radius);
 
-  const Vec3 d = b - a;
-  s.half.z() = 0.5 * d.norm();
-  if (s.half.z() > 0) {
-    s.pose.R = Eigen::Quaterniond::FromTwoVectors(Vec3::UnitZ(), d).toRotationMatrix();
+  const Vec3 axis = end - start;
+  shape.half.z() = 0.5 * axis.norm();
+  if (shape.half.z() > 0) {
+    shape.pose.rotation =
+        Eigen::Quaterniond::FromTwoVectors(Vec3::UnitZ(), axis).toRotationMatrix();
   }
-  return s;
+  return shape;
 }
 
 Shape Shape::box(std::string name, const Vec3& size, const Pose& pose) {
-  Shape s;
-  s.name = std::move(name);
-  s.half = 0.5 * size;
-  s.pose = pose;
-  return s;
+  Shape shape;
+  shape.name = std::move(name);
+  shape.half = 0.5 * size;
+  shape.pose = pose;
+  return shape;
 }
 
-Distance shapeDistance(const Shape& sa, const Pose& Ta, const Shape& sb, const Pose& Tb,
-                       double cutoff) {
-  const Box A{Ta * sa.pose.p, Ta.R * sa.pose.R, sa.half};
-  const Box B{Tb * sb.pose.p, Tb.R * sb.pose.R, sb.half};
-  const double radii = sa.radius + sb.radius;
-  const Vec3 delta = A.c - B.c;
+Distance shapeDistance(const Shape& shape_a, const Pose& pose_a, const Shape& shape_b,
+                       const Pose& pose_b, double cutoff) {
+  const Box box_a{pose_a * shape_a.pose.translation, pose_a.rotation * shape_a.pose.rotation,
+                  shape_a.half};
+  const Box box_b{pose_b * shape_b.pose.translation, pose_b.rotation * shape_b.pose.rotation,
+                  shape_b.half};
+  const double radii = shape_a.radius + shape_b.radius;
+  const Vec3 delta = box_a.center - box_b.center;
   Distance out;
 
   // Return early if the bounding spheres are further apart than the cutoff.
-  const double sphere_bound = delta.norm() - A.h.norm() - B.h.norm() - radii;
+  const double sphere_bound = delta.norm() - box_a.half.norm() - box_b.half.norm() - radii;
   if (sphere_bound > cutoff) {
     out.value = sphere_bound;
     return out;
   }
 
-  // Separating axes: 0-2 faces of A, 3-5 faces of B, 6-14 edge pairs.
+  // Separating axes: 0-2 faces of box A, 3-5 faces of box B, 6-14 edge pairs.
   double sat = -kInf;
-  Vec3 sat_n = Vec3::UnitZ();
+  Vec3 sat_normal = Vec3::UnitZ();
   int sat_axis = 0;
   for (int k = 0; k < 15; ++k) {
-    // Candidate axis k. Skip the cross product of parallel edges.
-    Vec3 n;
+    // Candidate axis. Skip the cross product of parallel edges.
+    Vec3 axis;
     if (k < 3) {
-      n = A.R.col(k);
+      axis = box_a.rotation.col(k);
     } else if (k < 6) {
-      n = B.R.col(k - 3);
+      axis = box_b.rotation.col(k - 3);
     } else {
-      n = A.R.col((k - 6) / 3).cross(B.R.col((k - 6) % 3));
-      const double len = n.norm();
-      if (len < 1e-6) {
+      axis = box_a.rotation.col((k - 6) / 3).cross(box_b.rotation.col((k - 6) % 3));
+      const double length = axis.norm();
+      if (length < 1e-6) {
         continue;
       }
-      n /= len;
+      axis /= length;
     }
 
-    // Flip the axis to point from B to A.
-    double c = n.dot(delta);
-    if (c < 0) {
-      c = -c;
-      n = -n;
+    // Flip the axis to point from box B to box A.
+    double projection = axis.dot(delta);
+    if (projection < 0) {
+      projection = -projection;
+      axis = -axis;
     }
 
     // Separation along this axis. Keep the axis with the largest.
-    const double sep = c - A.extent(n) - B.extent(n);
+    const double separation = projection - box_a.extent(axis) - box_b.extent(axis);
 
     // Prefer face axes on ties so that contact points are well conditioned.
     const bool face_axis = k < 6;
     const double tie_break = face_axis ? 0 : 1e-9;
-    if (sep > sat + tie_break) {
-      sat = sep;
-      sat_n = n;
+    if (separation > sat + tie_break) {
+      sat = separation;
+      sat_normal = axis;
       sat_axis = k;
     }
   }
@@ -334,49 +343,51 @@ Distance shapeDistance(const Shape& sa, const Pose& Ta, const Shape& sb, const P
   }
 
   // Exact distance between the cores. It stays 0 when solid boxes overlap.
-  Vec3 pa, pb;
+  Vec3 point_a, point_b;
   double core = 0;
-  const int da = A.dims();
-  const int db = B.dims();
-  if (da <= 1 && db <= 1) {
-    const Vec3 ea = A.R * A.h;
-    const Vec3 eb = B.R * B.h;
-    closestSegments(A.c - ea, A.c + ea, B.c - eb, B.c + eb, pa, pb);
-    core = (pa - pb).norm();
-  } else if (sat > 0 || da + db < 4) {
-    core = gjk(A, B, pa, pb);
+  const int dims_a = box_a.dims();
+  const int dims_b = box_b.dims();
+  if (dims_a <= 1 && dims_b <= 1) {
+    const Vec3 half_edge_a = box_a.rotation * box_a.half;
+    const Vec3 half_edge_b = box_b.rotation * box_b.half;
+    closestSegments(box_a.center - half_edge_a, box_a.center + half_edge_a,
+                    box_b.center - half_edge_b, box_b.center + half_edge_b, point_a, point_b);
+    core = (point_a - point_b).norm();
+  } else if (sat > 0 || dims_a + dims_b < 4) {
+    core = gjk(box_a, box_b, point_a, point_b);
   }
 
   // Separated: the normal runs between the closest points.
   if (core > 1e-8) {
-    out.normal = (pa - pb) / core;
+    out.normal = (point_a - point_b) / core;
     out.value = core - radii;
   } else {
-    // Touching or penetrating cores. Place the witnesses so that a - b is
+    // Touching or penetrating cores. Place the points so that a line between them is
     // parallel to the normal, which makes the distance gradient exact.
     const double depth = std::min(sat, 0.0);
-    out.normal = sat_n;
+    out.normal = sat_normal;
     if (sat_axis < 3) {
-      pb = B.support(sat_n);
-      pa = pb + depth * sat_n;
+      point_b = box_b.support(sat_normal);
+      point_a = point_b + depth * sat_normal;
     } else if (sat_axis < 6) {
-      pa = A.support(-sat_n);
-      pb = pa - depth * sat_n;
+      point_a = box_a.support(-sat_normal);
+      point_b = point_a - depth * sat_normal;
     } else {
       const int edge_a = (sat_axis - 6) / 3;
       const int edge_b = (sat_axis - 6) % 3;
-      const Vec3 ea = A.R.col(edge_a) * A.h[edge_a];
-      const Vec3 eb = B.R.col(edge_b) * B.h[edge_b];
-      const Vec3 ca = A.support(-sat_n);
-      const Vec3 cb = B.support(sat_n);
-      closestSegments(ca - ea, ca + ea, cb - eb, cb + eb, pa, pb);
+      const Vec3 half_edge_a = box_a.rotation.col(edge_a) * box_a.half[edge_a];
+      const Vec3 half_edge_b = box_b.rotation.col(edge_b) * box_b.half[edge_b];
+      const Vec3 edge_center_a = box_a.support(-sat_normal);
+      const Vec3 edge_center_b = box_b.support(sat_normal);
+      closestSegments(edge_center_a - half_edge_a, edge_center_a + half_edge_a,
+                      edge_center_b - half_edge_b, edge_center_b + half_edge_b, point_a, point_b);
     }
     out.value = depth - radii;
   }
 
   // Move both points from the cores out to the rounded surfaces.
-  out.point_a = pa - sa.radius * out.normal;
-  out.point_b = pb + sb.radius * out.normal;
+  out.point_a = point_a - shape_a.radius * out.normal;
+  out.point_b = point_b + shape_b.radius * out.normal;
   return out;
 }
 

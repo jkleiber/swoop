@@ -16,26 +16,26 @@ int main(int argc, char** argv) {
     return 2;
   }
   try {
-    Config c = loadConfigFile(argv[1]);
+    Config config = loadConfigFile(argv[1]);
     const int count = argc > 2 ? std::atoi(argv[2]) : 500;
     if (argc > 3) {
-      c.options.max_time = std::atof(argv[3]);
+      config.options.max_time = std::atof(argv[3]);
     }
-    const Planner planner(c.model, c.options);
-    const RobotModel& m = planner.model();
+    const Planner planner(config.model, config.options);
+    const RobotModel& model = planner.model();
 
     // sample() returns a random collision-free pose. The fixed seed repeats the same poses.
     std::mt19937 rng(42);
     std::uniform_real_distribution<double> unit(0, 1);
     auto sample = [&] {
-      VecX q(m.numDofs());
+      VecX pose(model.numDofs());
       do {
-        for (int d = 0; d < m.numDofs(); ++d) {
-          const Limits& l = m.dofs[d].limits;
-          q[d] = l.lower + unit(rng) * (l.upper - l.lower);
+        for (int joint = 0; joint < model.numDofs(); ++joint) {
+          const Limits& limits = model.dofs[joint].limits;
+          pose[joint] = limits.lower + unit(rng) * (limits.upper - limits.lower);
         }
-      } while (!m.contacts(q).empty());
-      return q;
+      } while (!model.contacts(pose).empty());
+      return pose;
     };
 
     std::map<std::string, int> outcomes;
@@ -43,49 +43,52 @@ int main(int argc, char** argv) {
     double duration = 0;
     long iterations = 0;
     for (int i = 0; i < count; ++i) {
-      const VecX a = sample();
-      const VecX b = sample();
-      const PlanResult r = planner.plan({.start_position = a, .goal_position = b});
+      const VecX start = sample();
+      const VecX goal = sample();
+      const PlanResult result = planner.plan({.start_position = start, .goal_position = goal});
 
-      const std::string outcome = r.ok() ? "success" : r.message;
+      const std::string outcome = result.ok() ? "success" : result.message;
       ++outcomes[outcome];
-      iterations += r.iterations;
+      iterations += result.iterations;
 
       // Time moves that needed an RRT search separately.
-      const double milliseconds = r.solve_time * 1e3;
-      if (r.seeds > 1) {
+      const double milliseconds = result.solve_time * 1e3;
+      if (result.seeds > 1) {
         seeded.push_back(milliseconds);
       } else {
         direct.push_back(milliseconds);
       }
 
-      if (r.ok()) {
-        duration += r.trajectory.duration();
+      if (result.ok()) {
+        duration += result.trajectory.duration();
       }
     }
 
-    auto report = [](const char* name, std::vector<double> t) {
-      if (t.empty()) {
+    auto report = [](const char* name, std::vector<double> times) {
+      if (times.empty()) {
         return;
       }
 
-      std::sort(t.begin(), t.end());
-      auto at = [&](double p) { return t[static_cast<size_t>(p * (t.size() - 1))]; };
-      std::printf("%-16s n=%-5zu p50 %7.2f ms   p95 %7.2f ms   max %7.2f ms\n", name, t.size(), at(0.5),
-                  at(0.95), t.back());
+      std::sort(times.begin(), times.end());
+      auto percentile = [&](double fraction) {
+        return times[static_cast<size_t>(fraction * (times.size() - 1))];
+      };
+      std::printf("%-16s n=%-5zu p50 %7.2f ms   p95 %7.2f ms   max %7.2f ms\n", name, times.size(),
+                  percentile(0.5), percentile(0.95), times.back());
     };
 
-    std::printf("%s: %d joints, %zu collision pairs\n", m.name.c_str(), m.numDofs(), m.pairs.size());
+    std::printf("%s: %d joints, %zu collision pairs\n", model.name.c_str(), model.numDofs(),
+                model.pairs.size());
     report("direct", direct);
     report("obstructed", seeded);
     std::printf("mean trajectory %.3f s, mean iterations %.0f\n",
                 duration / std::max(1, outcomes["success"]), double(iterations) / count);
 
-    for (const auto& [k, v] : outcomes) {
-      std::printf("  %4d  %s\n", v, k.c_str());
+    for (const auto& [message, occurrences] : outcomes) {
+      std::printf("  %4d  %s\n", occurrences, message.c_str());
     }
-  } catch (const std::exception& e) {
-    std::fprintf(stderr, "error: %s\n", e.what());
+  } catch (const std::exception& error) {
+    std::fprintf(stderr, "error: %s\n", error.what());
     return 1;
   }
 }

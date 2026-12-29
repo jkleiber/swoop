@@ -9,16 +9,16 @@ namespace swoop {
 
 class ArrowSystem {
  public:
-  ArrowSystem(int n, int bandwidth)
-      : n_(n),
-        bw_(bandwidth),
-        w_(bandwidth + 1),
-        band(n * (bandwidth + 1)),
-        border(n),
-        rhs(n),
-        l_(n * (bandwidth + 1)),
-        y_(n),
-        z_(n) {}
+  ArrowSystem(int size, int bandwidth)
+      : size_(size),
+        bandwidth_(bandwidth),
+        row_width_(bandwidth + 1),
+        band(size * (bandwidth + 1)),
+        border(size),
+        rhs(size),
+        factor_(size * (bandwidth + 1)),
+        border_solution_(size),
+        rhs_solution_(size) {}
 
   void clear() {
     std::fill(band.begin(), band.end(), 0.0);
@@ -28,69 +28,68 @@ class ArrowSystem {
     rhs_corner = 0;
   }
 
-  // Lower triangle, i - bandwidth <= j <= i.
-  double& at(int i, int j) { return band[i * w_ + (j - i + bw_)]; }
+  // Lower triangle, row - bandwidth <= column <= row.
+  double& at(int row, int column) { return band[row * row_width_ + (column - row + bandwidth_)]; }
 
-  // Solves (H + diag(damping * (H_ii + floor_i))) x = rhs. Returns false if not
-  // positive definite.
+  // Solves matrix * solution = rhs, after adding damping * (diagonal + floor) to the
+  // diagonal. Returns false if the result is not positive definite.
   bool solve(double damping, const std::vector<double>& floor, double corner_floor,
-             std::vector<double>& x, double& x_corner) {
+             std::vector<double>& solution, double& corner_solution) {
     // Cholesky factorization of the damped band, row by row.
-    l_ = band;
-    for (int i = 0; i < n_; ++i) {
-      double* Li = &l_[i * w_] + bw_ - i;  // Li[j] is entry (i, j)
-      Li[i] += damping * (Li[i] + floor[i]);
+    factor_ = band;
+    for (int i = 0; i < size_; ++i) {
+      double* row = &factor_[i * row_width_] + bandwidth_ - i;  // row[j] is entry (i, j)
+      row[i] += damping * (row[i] + floor[i]);
 
       // Entries left of the band are zero.
-      const int first = std::max(0, i - bw_);
+      const int first = std::max(0, i - bandwidth_);
       for (int j = first; j <= i; ++j) {
-        const double* Lj = &l_[j * w_] + bw_ - j;
-        double s = Li[j];
-        for (int k = std::max(first, j - bw_); k < j; ++k) {
-          s -= Li[k] * Lj[k];
+        const double* other_row = &factor_[j * row_width_] + bandwidth_ - j;
+        double sum = row[j];
+        for (int k = std::max(first, j - bandwidth_); k < j; ++k) {
+          sum -= row[k] * other_row[k];
         }
 
         // Off-diagonal entry, or the diagonal, which must be positive.
         if (j < i) {
-          Li[j] = s / Lj[j];
+          row[j] = sum / other_row[j];
         } else {
-          if (!(s > 0)) {
+          if (!(sum > 0)) {
             return false;
           }
-          Li[i] = std::sqrt(s);
+          row[i] = std::sqrt(sum);
         }
       }
     }
 
-    // Solve band * y = border and band * z = rhs.
-    y_ = border;
-    z_ = rhs;
-    substitute(y_);
-    substitute(z_);
+    // Solve band * border_solution = border and band * rhs_solution = rhs.
+    border_solution_ = border;
+    rhs_solution_ = rhs;
+    substitute(border_solution_);
+    substitute(rhs_solution_);
 
-    // Schur complement: one scalar equation, d * x_corner = r.
-    double d = corner + damping * (corner + corner_floor);
-    double r = rhs_corner;
-    for (int i = 0; i < n_; ++i) {
-      d -= border[i] * y_[i];
-      r -= border[i] * z_[i];
+    // Schur complement: one scalar equation, pivot * corner_solution = remainder.
+    double pivot = corner + damping * (corner + corner_floor);
+    double remainder = rhs_corner;
+    for (int i = 0; i < size_; ++i) {
+      pivot -= border[i] * border_solution_[i];
+      remainder -= border[i] * rhs_solution_[i];
     }
-    if (!(d > 0)) {
+    if (!(pivot > 0)) {
       return false;
     }
 
-    x_corner = r / d;
-    x.resize(n_);
+    corner_solution = remainder / pivot;
+    solution.resize(size_);
 
-    // Forward: L y = v.
-    for (int i = 0; i < n_; ++i) {
-      x[i] = z_[i] - x_corner * y_[i];
+    for (int i = 0; i < size_; ++i) {
+      solution[i] = rhs_solution_[i] - corner_solution * border_solution_[i];
     }
     return true;
   }
 
  private:
-  int n_, bw_, w_;
+  int size_, bandwidth_, row_width_;
 
  public:
   std::vector<double> band, border, rhs;
@@ -98,25 +97,26 @@ class ArrowSystem {
   double rhs_corner = 0;
 
  private:
-  void substitute(std::vector<double>& v) const {
-    for (int i = 0; i < n_; ++i) {
-      const double* Li = &l_[i * w_] + bw_ - i;
-      for (int k = std::max(0, i - bw_); k < i; ++k) {
-        v[i] -= Li[k] * v[k];
+  void substitute(std::vector<double>& values) const {
+    // Forward substitution with the lower triangular factor.
+    for (int i = 0; i < size_; ++i) {
+      const double* row = &factor_[i * row_width_] + bandwidth_ - i;
+      for (int k = std::max(0, i - bandwidth_); k < i; ++k) {
+        values[i] -= row[k] * values[k];
       }
-      v[i] /= Li[i];
+      values[i] /= row[i];
     }
 
-    // Backward: L^T x = y.
-    for (int i = n_ - 1; i >= 0; --i) {
-      const double* Li = &l_[i * w_] + bw_ - i;
-      v[i] /= Li[i];
-      for (int k = std::max(0, i - bw_); k < i; ++k) {
-        v[k] -= Li[k] * v[i];
+    // Backward substitution with the transposed factor.
+    for (int i = size_ - 1; i >= 0; --i) {
+      const double* row = &factor_[i * row_width_] + bandwidth_ - i;
+      values[i] /= row[i];
+      for (int k = std::max(0, i - bandwidth_); k < i; ++k) {
+        values[k] -= row[k] * values[i];
       }
     }
   }
-  std::vector<double> l_, y_, z_;
+  std::vector<double> factor_, border_solution_, rhs_solution_;
 };
 
 }  // namespace swoop

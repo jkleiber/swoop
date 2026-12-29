@@ -18,7 +18,7 @@ struct ClearanceResult {
 
 // Quick check for search only: may miss grazing contact of up to ~5 mm.
 ClearanceResult checkLine(const RobotModel& model, const std::vector<double>& floors,
-                          const VecX& a, const VecX& b);
+                          const VecX& start, const VecX& end);
 
 ClearanceResult checkTrajectory(const RobotModel& model, const std::vector<double>& floors,
                                 const Trajectory& traj);
@@ -26,9 +26,10 @@ ClearanceResult checkTrajectory(const RobotModel& model, const std::vector<doubl
 // Checks the motion of every joint braking from the start state as hard as its
 // acceleration limit allows.
 ClearanceResult checkBraking(const RobotModel& model, const std::vector<double>& floors,
-                             const std::vector<Limits>& limits, const Boundary& bc);
+                             const std::vector<Limits>& limits, const Boundary& boundary);
 
-// Copies the result into v, with a message if v has none yet.
-void recordClearance(const RobotModel& model, const ClearanceResult& c, Validation& v);
+// Copies the result into the validation, with a message if it has none yet.
+void recordClearance(const RobotModel& model, const ClearanceResult& clearance,
+                     Validation& validation);
 
 }  // namespace swoop

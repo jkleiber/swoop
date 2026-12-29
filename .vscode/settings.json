@@ -1,0 +1,17 @@
+{
+  // The version that ctest's formatting check agrees with, from scripts/setup-clang-tools.sh.
+  "clangd.path": "${workspaceFolder}/.tools/clang/bin/clangd",
+  "clangd.arguments": ["--clang-tidy", "--background-index"],
+  "clangd.onConfigChanged": "restart",
+
+  // clangd replaces the Microsoft extension's own code completion.
+  "C_Cpp.intelliSenseEngine": "disabled",
+
+  // The folder-open task in tasks.json already configures CMake.
+  "cmake.configureOnOpen": false,
+
+  "[cpp]": {
+    "editor.defaultFormatter": "llvm-vs-code-extensions.vscode-clangd",
+    "editor.formatOnSave": true
+  }
+}

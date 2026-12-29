@@ -1,0 +1,21 @@
+{
+  "version": "2.0.0",
+  "tasks": [
+    {
+      // Keeps build/compile_commands.json up to date, so that clangd sees every file.
+      "label": "Set up C++ code completion",
+      "type": "shell",
+      "command": "./scripts/setup-ide.sh",
+      "runOptions": { "runOn": "folderOpen" },
+      "presentation": { "reveal": "silent", "panel": "dedicated" },
+      "problemMatcher": []
+    },
+    {
+      "label": "Configure, build and test C++",
+      "type": "shell",
+      "command": "cmake --workflow --preset dev",
+      "group": { "kind": "test", "isDefault": true },
+      "problemMatcher": "$gcc"
+    }
+  ]
+}

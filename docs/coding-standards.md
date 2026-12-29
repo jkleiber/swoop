@@ -92,6 +92,7 @@ function promises, and helpers used by one file stay in that file's unnamed name
 
 The C++ checks use clang-format and clang-tidy, set up in `.clang-format` and `.clang-tidy`. Install them once with
 `./scripts/setup-clang-tools.sh`, then run CMake again. Without them, CMake warns that the checks are off. Checking
-`bindings/` also needs a JDK (`JAVA_HOME`) and Emscripten.
+`bindings/` also needs a JDK (`JAVA_HOME`) and Emscripten. Editors that use clangd
+show the same problems as you type; see [Editor setup](../README.md#editor-setup).
 
 Naming the parts of long expressions, blank lines, comments, units and file size are left to review.

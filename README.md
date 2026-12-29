@@ -17,11 +17,23 @@ joints. Describe the arm once in JSON, then use it from C++, Java or the browser
 Needs CMake 3.22+ and a C++20 compiler. Eigen, nlohmann/json and GoogleTest are downloaded.
 
 ```sh
-./scripts/setup-clang-tools.sh                  # once; lets ctest check formatting and naming
+./scripts/setup-clang-tools.sh                 # once; lets ctest check formatting and naming
 cmake -S . -B build && cmake --build build --parallel
 ctest --test-dir build --parallel 8            # uses the robots in core/tests/robots, not examples/
 ./build/swoop_bench examples/elevator_arm.json
 ```
+
+`cmake --workflow --preset dev` configures, builds and tests in one step (CMake 3.25+).
+
+### Editor setup
+
+`./scripts/setup-ide.sh` prepares code completion and live checks for any editor that uses
+[clangd](https://clangd.llvm.org/installation#editor-plugins). It installs the clang tools, downloads the C++ libraries
+and writes `build/compile_commands.json`. Run it again after pulling or adding a C++ file.
+
+VS Code does this by itself each time the folder opens. The first time, install the recommended clangd extension and
+allow automatic tasks when asked. `bindings/jni` needs a JDK, from `JAVA_HOME` or WPILib. Run `./scripts/setup-emsdk.sh` to
+include `bindings/wasm`.
 
 ```cpp
 #include "swoop/config.hpp"

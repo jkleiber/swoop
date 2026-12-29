@@ -7,6 +7,7 @@ import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.locks.ReadWriteLock;
 import java.util.concurrent.locks.ReentrantReadWriteLock;
 
@@ -18,7 +19,12 @@ import java.util.concurrent.locks.ReentrantReadWriteLock;
  * current trajectory until the new one arrives.
  */
 public final class TrajectoryPlanner implements AutoCloseable {
-  /** Two collision shapes closer than their margin. */
+  /**
+   * Two collision shapes closer than their margin.
+   *
+   * @param pair as in {@link #collisionPairs()}
+   * @param distance in metres, negative when they overlap
+   */
   public record Contact(String pair, double distance) {}
 
   private final List<String> jointNames;
@@ -26,10 +32,10 @@ public final class TrajectoryPlanner implements AutoCloseable {
   private final ReadWriteLock lock = new ReentrantReadWriteLock(); // write = free the handle
   private final ExecutorService executor =
       Executors.newSingleThreadExecutor(
-          r -> {
-            Thread t = new Thread(r, "swoop-planner");
-            t.setDaemon(true);
-            return t;
+          task -> {
+            Thread thread = new Thread(task, "swoop-planner");
+            thread.setDaemon(true);
+            return thread;
           });
   private long handle;
 
@@ -38,10 +44,16 @@ public final class TrajectoryPlanner implements AutoCloseable {
    */
   public TrajectoryPlanner(ArmConfig config) {
     handle = Native.create(config.toJson().getBytes(StandardCharsets.UTF_8));
-    String[] parts =
-        new String(Native.describe(handle), StandardCharsets.UTF_8).split("\n\n", 2);
-    jointNames = List.of(parts[0].split("\n"));
-    collisionPairs = parts[1].isBlank() ? List.of() : List.of(parts[1].strip().split("\n"));
+    try {
+      String[] parts =
+          new String(Native.describe(handle), StandardCharsets.UTF_8).split("\n\n", 2);
+      jointNames = List.of(parts[0].split("\n"));
+      collisionPairs = parts[1].isBlank() ? List.of() : List.of(parts[1].strip().split("\n"));
+    } catch (RuntimeException | Error error) {
+      // The caller gets no planner to close, so free the native one here.
+      Native.destroy(handle);
+      throw error;
+    }
   }
 
   /** Actuated joints, in the order used by every array in this API. */
@@ -58,7 +70,7 @@ public final class TrajectoryPlanner implements AutoCloseable {
   public PlanResult plan(PlanRequest request) {
     lock.readLock().lock();
     try {
-      Native.RawResult r =
+      Native.RawResult raw =
           Native.plan(
               openHandle(),
               request.start().position(),
@@ -71,24 +83,38 @@ public final class TrajectoryPlanner implements AutoCloseable {
 
       // Only a success has a trajectory. Status 0 is SUCCESS.
       Optional<Trajectory> trajectory =
-          r.status == 0
-              ? Optional.of(new Trajectory(r.controlPoints, jointNames.size(), r.dt))
+          raw.status == 0
+              ? Optional.of(new Trajectory(raw.controlPoints, jointNames.size(), raw.segmentTime))
               : Optional.empty();
       return new PlanResult(
-          PlanResult.Status.values()[r.status],
-          r.message,
+          PlanResult.Status.values()[raw.status],
+          raw.message,
           trajectory,
-          r.solveTime,
-          r.minDistance,
-          r.closestPair < 0 ? "" : collisionPairs.get(r.closestPair));
+          raw.solveTime,
+          raw.minDistance,
+          raw.closestPair < 0 ? "" : collisionPairs.get(raw.closestPair));
     } finally {
       lock.readLock().unlock();
     }
   }
 
-  /** Plans on a background thread. Requests run one at a time, in order. */
+  /**
+   * Plans on a background thread. Requests run one at a time, in order. The request is copied, so
+   * its arrays may be reused as soon as this returns.
+   *
+   * <p>If the planner is closed before a request starts, its future fails with an {@link
+   * IllegalStateException}.
+   *
+   * @throws IllegalStateException if the planner is already closed
+   */
   public CompletableFuture<PlanResult> planAsync(PlanRequest request) {
-    return CompletableFuture.supplyAsync(() -> plan(request), executor);
+    PlanRequest copy = request.copy();
+    try {
+      return CompletableFuture.supplyAsync(() -> plan(copy), executor);
+    } catch (RejectedExecutionException error) {
+      // Only close() shuts the executor down, and nothing limits the length of its queue.
+      throw new IllegalStateException("planner is closed", error);
+    }
   }
 
   /** Pairs closer than their margin at a joint position, closest first; empty means clear. */

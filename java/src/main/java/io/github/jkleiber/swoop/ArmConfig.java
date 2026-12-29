@@ -58,7 +58,7 @@ public final class ArmConfig {
       return this;
     }
 
-    /** Adds a shape fixed to the base. Not checked against stages attached directly to the base. */
+    /** Adds a shape fixed to the base, checked against every stage but not against obstacles. */
     public Builder baseShape(Shape shape) {
       baseShapes.add(shape.json);
       return this;
@@ -91,14 +91,17 @@ public final class ArmConfig {
      * Stops checking two things against each other. Each is a "stage", "stage/shape", "base",
      * "base/shape", "world" or "world/obstacle".
      */
-    public Builder ignoreCollision(String a, String b) {
-      ignored.add(List.of(a, b));
+    public Builder ignoreCollision(String first, String second) {
+      ignored.add(List.of(first, second));
       return this;
     }
 
-    /** Checks two things (named as in {@link #ignoreCollision}) with their own margin. */
-    public Builder checkCollision(String a, String b, double margin) {
-      pairs.add(new Json().put("a", a).put("b", b).put("margin", margin));
+    /**
+     * Checks two things, named as in {@link #ignoreCollision}, with their own margin in metres.
+     * They are checked even if {@link #ignoreCollision} covers them.
+     */
+    public Builder checkCollision(String first, String second, double margin) {
+      pairs.add(new Json().put("a", first).put("b", second).put("margin", margin));
       return this;
     }
 
@@ -109,7 +112,7 @@ public final class ArmConfig {
     }
 
     public ArmConfig build() {
-      Json c = new Json().putAll(collision).put("ignore", ignored).put("pairs", pairs);
+      Json rules = new Json().putAll(collision).put("ignore", ignored).put("pairs", pairs);
       return new ArmConfig(
           new Json()
               .put("name", name)
@@ -117,7 +120,7 @@ public final class ArmConfig {
               .put("base", new Json().put("collision", baseShapes))
               .put("obstacles", obstacles)
               .put("stages", stages)
-              .put("collision", c)
+              .put("collision", rules)
               .put("planner", planner)
               .toString());
     }
@@ -165,12 +168,12 @@ public final class ArmConfig {
 
     public Stage limits(
         double min, double max, double velocity, double acceleration, double jerk) {
-      Json l = new Json().put("position", new double[] {min, max});
-      l.put("velocity", velocity).put("acceleration", acceleration);
+      Json limits = new Json().put("position", new double[] {min, max});
+      limits.put("velocity", velocity).put("acceleration", acceleration);
       if (jerk != Double.POSITIVE_INFINITY) {
-        l.put("jerk", jerk);
+        limits.put("jerk", jerk);
       }
-      json.put("limits", l);
+      json.put("limits", limits);
       return this;
     }
 
@@ -212,9 +215,9 @@ public final class ArmConfig {
 
     /** A known motor, e.g. "kraken_x60", "falcon_500", "neo" or "neo_vortex". */
     public static Motor preset(String type) {
-      Motor m = new Motor();
-      m.json.put("type", type);
-      return m;
+      Motor motor = new Motor();
+      motor.json.put("type", type);
+      return motor;
     }
 
     /** From a datasheet: N m, A, A, rad/s and V. */
@@ -224,11 +227,11 @@ public final class ArmConfig {
         double freeCurrent,
         double freeSpeed,
         double nominalVoltage) {
-      Motor m = new Motor();
-      m.json.put("stall_torque", stallTorque).put("stall_current", stallCurrent);
-      m.json.put("free_current", freeCurrent).put("free_speed", freeSpeed);
-      m.json.put("nominal_voltage", nominalVoltage);
-      return m;
+      Motor motor = new Motor();
+      motor.json.put("stall_torque", stallTorque).put("stall_current", stallCurrent);
+      motor.json.put("free_current", freeCurrent).put("free_speed", freeSpeed);
+      motor.json.put("nominal_voltage", nominalVoltage);
+      return motor;
     }
 
     public Motor count(int motors) {
@@ -278,9 +281,9 @@ public final class ArmConfig {
     }
 
     public static Shape sphere(String name, double x, double y, double z, double radius) {
-      Shape s = new Shape(name, "sphere");
-      s.json.put("center", new double[] {x, y, z}).put("radius", radius);
-      return s;
+      Shape shape = new Shape(name, "sphere");
+      shape.json.put("center", new double[] {x, y, z}).put("radius", radius);
+      return shape;
     }
 
     /** All points within {@code radius} of the segment from one point to another. */
@@ -293,20 +296,23 @@ public final class ArmConfig {
         double toY,
         double toZ,
         double radius) {
-      Shape s = new Shape(name, "capsule");
-      s.json.put("from", new double[] {fromX, fromY, fromZ});
-      s.json.put("to", new double[] {toX, toY, toZ}).put("radius", radius);
-      return s;
+      Shape shape = new Shape(name, "capsule");
+      shape.json.put("from", new double[] {fromX, fromY, fromZ});
+      shape.json.put("to", new double[] {toX, toY, toZ}).put("radius", radius);
+      return shape;
     }
 
     /** A box of the given full side lengths, centred on the frame until {@link #at} moves it. */
     public static Shape box(String name, double sizeX, double sizeY, double sizeZ) {
-      Shape s = new Shape(name, "box");
-      s.json.put("size", new double[] {sizeX, sizeY, sizeZ});
-      return s;
+      Shape shape = new Shape(name, "box");
+      shape.json.put("size", new double[] {sizeX, sizeY, sizeZ});
+      return shape;
     }
 
-    /** Places a box. */
+    /**
+     * Sets where a box's centre is in the owning stage's frame, in metres, and how it is turned, in
+     * radians. For boxes only: spheres and capsules take their position when they are made.
+     */
     public Shape at(double x, double y, double z, double roll, double pitch, double yaw) {
       json.put("origin", pose(x, y, z, roll, pitch, yaw));
       return this;

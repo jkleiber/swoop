@@ -1,0 +1,2 @@
+CompileFlags:
+  CompilationDatabase: build  # written by `cmake --preset dev`

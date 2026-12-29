@@ -17,7 +17,7 @@ function(add_tidy_test source)
   file(RELATIVE_PATH _name ${CMAKE_SOURCE_DIR} ${source})
   add_test(NAME Tidy.${_name}
            COMMAND ${SWOOP_CLANG_TIDY} --quiet --experimental-custom-checks
-                   -p ${CMAKE_BINARY_DIR} ${ARGN} ${source})
+                   -p ${CMAKE_BINARY_DIR} ${source})
 endfunction()
 
 file(GLOB_RECURSE _checked CONFIGURE_DEPENDS core/*.cpp)
@@ -25,24 +25,10 @@ foreach(_source ${_checked})
   add_tidy_test(${_source})
 endforeach()
 
-# The bindings are not part of this build, so their include folders are given here.
-set(_includes --extra-arg=-I${CMAKE_SOURCE_DIR}/core/include
-              --extra-arg=-isystem${eigen_SOURCE_DIR} --extra-arg=-isystem${json_SOURCE_DIR}/include)
-find_path(SWOOP_JNI_INCLUDE jni.h PATHS $ENV{JAVA_HOME}/include /usr/lib/jvm/default-java/include)
-if(SWOOP_JNI_INCLUDE)
-  file(GLOB _jni_platform ${SWOOP_JNI_INCLUDE}/*/jni_md.h)
-  get_filename_component(_jni_platform "${_jni_platform}" DIRECTORY)
-  add_tidy_test(${CMAKE_SOURCE_DIR}/bindings/jni/jni.cpp ${_includes}
-                --extra-arg=-isystem${SWOOP_JNI_INCLUDE} --extra-arg=-isystem${_jni_platform})
-else()
-  message(STATUS "No jni.h: set JAVA_HOME to check bindings/jni")
+# cmake/ide.cmake adds these to the compile commands if it finds the headers they need.
+if(TARGET swoop_jni_ide)
+  add_tidy_test(${CMAKE_SOURCE_DIR}/bindings/jni/jni.cpp)
 endif()
-
-set(_sysroot ${CMAKE_SOURCE_DIR}/.tools/emsdk/upstream/emscripten/cache/sysroot)
-if(EXISTS ${_sysroot})
-  add_tidy_test(${CMAKE_SOURCE_DIR}/bindings/wasm/wasm.cpp ${_includes}
-                --extra-arg=--target=wasm32-unknown-emscripten --extra-arg=--sysroot=${_sysroot}
-                --extra-arg=-isystem${_sysroot}/include/compat --extra-arg=-fexceptions)
-else()
-  message(STATUS "No Emscripten: run scripts/setup-emsdk.sh to check bindings/wasm")
+if(TARGET swoop_wasm_ide)
+  add_tidy_test(${CMAKE_SOURCE_DIR}/bindings/wasm/wasm.cpp)
 endif()

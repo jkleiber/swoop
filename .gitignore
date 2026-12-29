@@ -6,3 +6,4 @@ dist/
 .gradle/
 visualizer/src/wasm/
 *.class
+.cache/

@@ -1,0 +1,7 @@
+{
+  "recommendations": [
+    "llvm-vs-code-extensions.vscode-clangd",
+    // Draws the diagrams in docs/architecture.md in the Markdown preview.
+    "bierner.markdown-mermaid"
+  ]
+}

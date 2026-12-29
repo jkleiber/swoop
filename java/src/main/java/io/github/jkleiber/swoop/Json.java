@@ -20,55 +20,55 @@ final class Json {
 
   @Override
   public String toString() {
-    StringBuilder sb = new StringBuilder();
-    write(sb, this);
-    return sb.toString();
+    StringBuilder out = new StringBuilder();
+    write(out, this);
+    return out.toString();
   }
 
-  private static void write(StringBuilder sb, Object value) {
+  private static void write(StringBuilder out, Object value) {
     if (value instanceof Json json) {
       String separator = "{";
-      for (Map.Entry<String, Object> e : json.fields.entrySet()) {
-        sb.append(separator);
-        write(sb, e.getKey());
-        sb.append(':');
-        write(sb, e.getValue());
+      for (Map.Entry<String, Object> field : json.fields.entrySet()) {
+        out.append(separator);
+        write(out, field.getKey());
+        out.append(':');
+        write(out, field.getValue());
         separator = ",";
       }
-      sb.append(json.fields.isEmpty() ? "{}" : "}");
+      out.append(json.fields.isEmpty() ? "{}" : "}");
     } else if (value instanceof double[] array) {
-      sb.append('[');
+      out.append('[');
       for (int i = 0; i < array.length; i++) {
-        sb.append(i == 0 ? "" : ",");
-        write(sb, array[i]);
+        out.append(i == 0 ? "" : ",");
+        write(out, array[i]);
       }
-      sb.append(']');
+      out.append(']');
     } else if (value instanceof List<?> list) {
-      sb.append('[');
+      out.append('[');
       for (int i = 0; i < list.size(); i++) {
-        sb.append(i == 0 ? "" : ",");
-        write(sb, list.get(i));
+        out.append(i == 0 ? "" : ",");
+        write(out, list.get(i));
       }
-      sb.append(']');
-    } else if (value instanceof Double d) {
-      if (!Double.isFinite(d)) {
-        throw new IllegalArgumentException("configuration values must be finite, got " + d);
+      out.append(']');
+    } else if (value instanceof Double number) {
+      if (!Double.isFinite(number)) {
+        throw new IllegalArgumentException("configuration values must be finite, got " + number);
       }
-      sb.append(d);
+      out.append(number);
     } else if (value instanceof Integer) {
-      sb.append(value);
+      out.append(value);
     } else {
-      sb.append('"');
-      for (char c : value.toString().toCharArray()) {
-        if (c == '"' || c == '\\') {
-          sb.append('\\').append(c);
-        } else if (c < 0x20) {
-          sb.append(String.format("\\u%04x", (int) c));
+      out.append('"');
+      for (char letter : value.toString().toCharArray()) {
+        if (letter == '"' || letter == '\\') {
+          out.append('\\').append(letter);
+        } else if (letter < 0x20) {
+          out.append(String.format("\\u%04x", (int) letter));
         } else {
-          sb.append(c);
+          out.append(letter);
         }
       }
-      sb.append('"');
+      out.append('"');
     }
   }
 }

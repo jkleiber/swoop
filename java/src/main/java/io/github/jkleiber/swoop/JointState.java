@@ -17,4 +17,13 @@ public record JointState(double[] position, double[] velocity, double[] accelera
   public static JointState moving(double[] position, double[] velocity) {
     return new JointState(position, velocity, null);
   }
+
+  /** Unlike this record, the result shares no arrays with the caller. */
+  JointState copy() {
+    return new JointState(copyOrNull(position), copyOrNull(velocity), copyOrNull(acceleration));
+  }
+
+  static double[] copyOrNull(double[] array) {
+    return array == null ? null : array.clone();
+  }
 }

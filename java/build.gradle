@@ -24,7 +24,7 @@ java {
 // The jar bundles one native library per platform under /native/<os>-<arch>.
 // This builds the one for the machine it runs on and, if an ARM64
 // cross-compiler is installed, linux-arm64. Libraries built elsewhere can be dropped
-// into java/native/<os>-<arch>/.
+// into java/native/<os>-<arch>/, and are then used instead of building that platform.
 def repo = projectDir.parentFile
 def nativeOut = layout.buildDirectory.dir('native')
 
@@ -37,6 +37,9 @@ if (os.contains('win')) {
 }
 def hostArch = [amd64: 'x86_64', x86_64: 'x86_64', aarch64: 'arm64', arm64: 'arm64']
         .getOrDefault(System.getProperty('os.arch'), System.getProperty('os.arch'))
+
+// listFiles() is null if the folder is missing. Groovy counts null and an empty array as false.
+def isPrebuilt = { platform -> file("native/${platform}").listFiles() as boolean }
 
 // Platform -> extra CMake arguments.
 def platforms = [("${hostOs}-${hostArch}".toString()): []]
@@ -56,10 +59,11 @@ if (hostOs != 'windows' && !platforms.containsKey('linux-arm64')) {
             "-DCMAKE_TOOLCHAIN_FILE=${repo}/cmake/linux-arm64.toolchain.cmake",
             "-DCMAKE_CXX_COMPILER=${compiler}",
             "-DCMAKE_C_COMPILER=${compiler.path[0..-4]}gcc"]*.toString()
-    } else if (!file('native/linux-arm64').exists()) {
+    } else if (!isPrebuilt('linux-arm64')) {
         logger.warn('Leaving out linux-arm64 (Systemcore): no ARM64 compiler found, see README.md.')
     }
 }
+platforms.keySet().removeIf(isPrebuilt)
 
 platforms.each { platform, extraArgs ->
     def buildDir = new File(repo, "build-jni-${platform}")
@@ -114,7 +118,11 @@ checkstyle {
 
 test {
     useJUnitPlatform()
-    systemProperty 'robots', new File(repo, 'core/tests/robots')
+
+    // A system property only tracks the path, so also rerun the tests when a robot file changes.
+    def robots = new File(repo, 'core/tests/robots')
+    systemProperty 'robots', robots
+    inputs.dir(robots).withPathSensitivity(PathSensitivity.RELATIVE)
 }
 
 publishing {

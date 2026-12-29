@@ -21,7 +21,7 @@ final class Native {
     final int status;
     final String message;
     final double[] controlPoints;
-    final double dt;
+    final double segmentTime;
     final double solveTime;
     final double minDistance;
     final int closestPair;
@@ -31,7 +31,7 @@ final class Native {
         int status,
         byte[] message,
         double[] controlPoints,
-        double dt,
+        double segmentTime,
         double solveTime,
         double minDistance,
         int closestPair,
@@ -39,7 +39,7 @@ final class Native {
       this.status = status;
       this.message = new String(message, StandardCharsets.UTF_8);
       this.controlPoints = controlPoints;
-      this.dt = dt;
+      this.segmentTime = segmentTime;
       this.solveTime = solveTime;
       this.minDistance = minDistance;
       this.closestPair = closestPair;
@@ -78,13 +78,13 @@ final class Native {
 
     String file = System.mapLibraryName("swoop_jni");
     String resource = "/native/" + platform() + "/" + file;
-    try (InputStream in = Native.class.getResourceAsStream(resource)) {
+    try (InputStream library = Native.class.getResourceAsStream(resource)) {
       // Not in the jar: try the system's library path.
-      if (in == null) {
+      if (library == null) {
         try {
           System.loadLibrary("swoop_jni");
           return;
-        } catch (UnsatisfiedLinkError e) {
+        } catch (UnsatisfiedLinkError error) {
           throw new UnsatisfiedLinkError(
               "no swoop native library for " + platform() + " in the jar or on java.library.path");
         }
@@ -95,28 +95,28 @@ final class Native {
       Path target = dir.resolve(file);
       target.toFile().deleteOnExit();
       dir.toFile().deleteOnExit();
-      Files.copy(in, target, StandardCopyOption.REPLACE_EXISTING);
+      Files.copy(library, target, StandardCopyOption.REPLACE_EXISTING);
       System.load(target.toString());
-    } catch (IOException e) {
-      throw new IllegalStateException("could not extract " + resource, e);
+    } catch (IOException error) {
+      throw new IllegalStateException("could not extract " + resource, error);
     }
   }
 
   static String platform() {
-    String os = System.getProperty("os.name").toLowerCase(Locale.ROOT);
-    String arch = System.getProperty("os.arch").toLowerCase(Locale.ROOT);
+    String system = System.getProperty("os.name").toLowerCase(Locale.ROOT);
+    String processor = System.getProperty("os.arch").toLowerCase(Locale.ROOT);
 
     String osName = "linux";
-    if (os.contains("win")) {
+    if (system.contains("win")) {
       osName = "windows";
-    } else if (os.contains("mac")) {
+    } else if (system.contains("mac")) {
       osName = "macos";
     }
     String archName =
-        switch (arch) {
+        switch (processor) {
           case "amd64", "x86_64" -> "x86_64";
           case "aarch64", "arm64" -> "arm64";
-          default -> arch;
+          default -> processor;
         };
     return osName + "-" + archName;
   }

@@ -9,8 +9,10 @@ import java.util.Optional;
  * @param trajectory present only on success, and then verified against every limit and collision
  *     pair
  * @param solveTime planning time in seconds
- * @param minDistance smallest clearance along the motion in metres (a lower bound when large)
- * @param closestPair the shapes that come closest, or empty if there are no collision pairs
+ * @param minDistance smallest distance between the {@code closestPair} shapes in metres,
+ *     or infinity if planning failed or no pairs are checked
+ * @param closestPair the pair that comes nearest to its margin during the motion, or empty if
+ *     planning failed or no pairs are checked
  */
 public record PlanResult(
     Status status,

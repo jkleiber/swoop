@@ -1,17 +1,18 @@
-#include "trajopt/planner.hpp"
+#include "swoop/planner.hpp"
 
 #include <algorithm>
 #include <cmath>
 #include <random>
 #include <stdexcept>
 
-#include "clearance.hpp"
-#include "diagnose.hpp"
-#include "limits.hpp"
-#include "optimizer.hpp"
-#include "seeds.hpp"
+#include "swoop/internal/clearance.hpp"
+#include "swoop/internal/diagnose.hpp"
+#include "swoop/internal/limits.hpp"
+#include "swoop/internal/optimizer.hpp"
+#include "swoop/internal/path_search.hpp"
+#include "swoop/internal/seeds.hpp"
 
-namespace trajopt {
+namespace swoop {
 
 Planner::Planner(RobotModel model, PlannerOptions options)
     : model_(std::move(model)),
@@ -263,4 +264,4 @@ PlanResult Planner::plan(const PlanRequest& req) const {
   return finish(PlanStatus::NoSolution, failure);
 }
 
-}  // namespace trajopt
+}  // namespace swoop

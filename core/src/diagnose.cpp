@@ -1,12 +1,13 @@
-#include "diagnose.hpp"
+#include "swoop/internal/diagnose.hpp"
 
 #include <algorithm>
 #include <cmath>
 
-#include "clearance.hpp"
-#include "limits.hpp"
+#include "swoop/internal/clearance.hpp"
+#include "swoop/internal/limits.hpp"
 
-namespace trajopt {
+namespace swoop {
+
 std::string percent(double ratio) {
   const long rounded = std::lround(100 * std::min(ratio, 1e6));
   return std::to_string(rounded) + "%";
@@ -66,4 +67,4 @@ std::string diagnose(const RobotModel& model, const std::vector<Limits>& limits,
   return {};
 }
 
-}  // namespace trajopt
+}  // namespace swoop

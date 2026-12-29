@@ -1,11 +1,12 @@
-#include "limits.hpp"
+#include "swoop/internal/limits.hpp"
 
 #include <algorithm>
 #include <cmath>
 
-#include "problem.hpp"
+#include "swoop/internal/problem.hpp"
 
-namespace trajopt {
+namespace swoop {
+
 Validation validateLimits(const RobotModel& model, const Trajectory& traj) {
   const int n = model.numDofs();
 
@@ -105,4 +106,4 @@ double severity(const RobotModel& model, const Validation& v, double slack) {
   return worst;
 }
 
-}  // namespace trajopt
+}  // namespace swoop

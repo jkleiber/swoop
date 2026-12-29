@@ -1,4 +1,4 @@
-package io.github.jkleiber.trajopt;
+package io.github.jkleiber.swoop;
 
 /**
  * What to plan. Arrays follow {@link TrajectoryPlanner#jointNames()}.

@@ -1,4 +1,4 @@
-package io.github.jkleiber.trajopt;
+package io.github.jkleiber.swoop;
 
 /**
  * Position, velocity and acceleration of every actuated joint, in the order of {@link

@@ -1,6 +1,6 @@
 // Typed access to the C++ planner compiled to WebAssembly.
-import createTrajopt from './wasm/trajopt.js';
-import wasmUrl from './wasm/trajopt.wasm?url';
+import createSwoop from './wasm/swoop.js';
+import wasmUrl from './wasm/swoop.wasm?url';
 
 export interface Joint {
   name: string;
@@ -66,4 +66,4 @@ export interface Core {
   load(json: string): { planner: Planner; config: string; error?: undefined } | { error: string };
 }
 
-export const loadCore = (): Promise<Core> => createTrajopt({ locateFile: () => wasmUrl });
+export const loadCore = (): Promise<Core> => createSwoop({ locateFile: () => wasmUrl });

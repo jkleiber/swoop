@@ -1,11 +1,11 @@
-// Native side of io.github.jkleiber.trajopt.TrajectoryPlanner.
+// Native side of io.github.jkleiber.swoop.TrajectoryPlanner.
 #include <jni.h>
 
 #include <stdexcept>
 
-#include "trajopt/config.hpp"
+#include "swoop/config.hpp"
 
-using namespace trajopt;
+using namespace swoop;
 
 namespace {
 
@@ -68,19 +68,19 @@ const Planner& planner(jlong handle) { return *reinterpret_cast<const Planner*>(
 
 extern "C" {
 
-JNIEXPORT jlong JNICALL Java_io_github_jkleiber_trajopt_Native_create(JNIEnv* env, jclass, jbyteArray json) {
+JNIEXPORT jlong JNICALL Java_io_github_jkleiber_swoop_Native_create(JNIEnv* env, jclass, jbyteArray json) {
   return guarded(env, [&]() -> jlong {
     Config c = parseConfig(toString(env, json));
     return reinterpret_cast<jlong>(new Planner(std::move(c.model), c.options));
   });
 }
 
-JNIEXPORT void JNICALL Java_io_github_jkleiber_trajopt_Native_destroy(JNIEnv*, jclass, jlong handle) {
+JNIEXPORT void JNICALL Java_io_github_jkleiber_swoop_Native_destroy(JNIEnv*, jclass, jlong handle) {
   delete reinterpret_cast<Planner*>(handle);
 }
 
 // Newline-separated names: joints, then a blank line, then collision pairs.
-JNIEXPORT jbyteArray JNICALL Java_io_github_jkleiber_trajopt_Native_describe(JNIEnv* env, jclass, jlong handle) {
+JNIEXPORT jbyteArray JNICALL Java_io_github_jkleiber_swoop_Native_describe(JNIEnv* env, jclass, jlong handle) {
   return guarded(env, [&] {
     const RobotModel& m = planner(handle).model();
     std::string s;
@@ -96,8 +96,8 @@ JNIEXPORT jbyteArray JNICALL Java_io_github_jkleiber_trajopt_Native_describe(JNI
 }
 
 // Flat [pair index, distance, ...].
-JNIEXPORT jdoubleArray JNICALL Java_io_github_jkleiber_trajopt_Native_contacts(JNIEnv* env, jclass, jlong handle,
-                                                                               jdoubleArray position) {
+JNIEXPORT jdoubleArray JNICALL Java_io_github_jkleiber_swoop_Native_contacts(JNIEnv* env, jclass, jlong handle,
+                                                                             jdoubleArray position) {
   return guarded(env, [&] {
     const RobotModel& m = planner(handle).model();
     const VecX q = toVector(env, position);
@@ -113,7 +113,7 @@ JNIEXPORT jdoubleArray JNICALL Java_io_github_jkleiber_trajopt_Native_contacts(J
   });
 }
 
-JNIEXPORT jobject JNICALL Java_io_github_jkleiber_trajopt_Native_plan(
+JNIEXPORT jobject JNICALL Java_io_github_jkleiber_swoop_Native_plan(
     JNIEnv* env, jclass, jlong handle, jdoubleArray q0, jdoubleArray v0, jdoubleArray a0, jdoubleArray q1,
     jdoubleArray v1, jdouble velocity_scale, jdouble acceleration_scale) {
   return guarded(env, [&]() -> jobject {
@@ -131,7 +131,7 @@ JNIEXPORT jobject JNICALL Java_io_github_jkleiber_trajopt_Native_plan(
     const MatX& c = r.trajectory.controlPoints();
 
     // Build the Java result. A null return leaves the Java exception pending.
-    jclass type = env->FindClass("io/github/jkleiber/trajopt/Native$RawResult");
+    jclass type = env->FindClass("io/github/jkleiber/swoop/Native$RawResult");
     if (!type) {
       return nullptr;
     }

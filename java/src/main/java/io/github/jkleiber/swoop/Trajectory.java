@@ -1,4 +1,4 @@
-package io.github.jkleiber.trajopt;
+package io.github.jkleiber.swoop;
 
 /**
  * A planned motion: a uniform cubic B-spline through joint space.

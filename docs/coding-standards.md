@@ -54,7 +54,8 @@ the unit of a constant or field where its name and type do not make it clear.
 
 ## Files
 
-Give each file one job, and split it when it takes on a second. In C++, a header in `core/src/` says what each
+Give each file one job, and split it when it takes on a second. C++ headers go in
+`core/include/swoop/`, or its `internal/` folder if they are not for users of the library. A header says what each
 function promises, and helpers used by one file stay in that file's unnamed namespace.
 
 ## Automatic checks

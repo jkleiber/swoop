@@ -1,8 +1,8 @@
 #include <algorithm>
 
-#include "trajopt/planner.hpp"
+#include "swoop/planner.hpp"
 
-namespace trajopt {
+namespace swoop {
 
 State Trajectory::sample(double time) const {
   State s;
@@ -62,4 +62,4 @@ const char* toString(PlanStatus s) {
   return "unknown";
 }
 
-}  // namespace trajopt
+}  // namespace swoop

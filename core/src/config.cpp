@@ -1,4 +1,4 @@
-#include "trajopt/config.hpp"
+#include "swoop/config.hpp"
 
 #include <fstream>
 #include <initializer_list>
@@ -9,7 +9,7 @@
 #include <sstream>
 #include <stdexcept>
 
-namespace trajopt {
+namespace swoop {
 namespace {
 
 using nlohmann::json;
@@ -516,4 +516,4 @@ Config loadConfigFile(const std::string& path) {
   return parseConfig(ss.str());
 }
 
-}  // namespace trajopt
+}  // namespace swoop

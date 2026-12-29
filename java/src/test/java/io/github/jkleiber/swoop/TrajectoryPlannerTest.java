@@ -1,4 +1,4 @@
-package io.github.jkleiber.trajopt;
+package io.github.jkleiber.swoop;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -6,9 +6,9 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-import io.github.jkleiber.trajopt.ArmConfig.Motor;
-import io.github.jkleiber.trajopt.ArmConfig.Shape;
-import io.github.jkleiber.trajopt.ArmConfig.Stage;
+import io.github.jkleiber.swoop.ArmConfig.Motor;
+import io.github.jkleiber.swoop.ArmConfig.Shape;
+import io.github.jkleiber.swoop.ArmConfig.Stage;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;

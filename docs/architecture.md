@@ -31,7 +31,8 @@ Using the library takes three steps:
    be made is a status and a message, not an exception.
 3. **Follow.** `Trajectory::sample(t)` gives position, velocity and acceleration at any time.
 
-The public headers are in `core/include/trajopt/`. Everything in `core/src/` is internal.
+The public headers are in `core/include/swoop/`. Those in `core/include/swoop/internal/` are shared between the
+library's own source files, and may change at any time.
 
 ## The pieces
 
@@ -42,7 +43,8 @@ The public headers are in `core/include/trajopt/`. Everything in `core/src/` is 
 | `distance` | Signed distance between two shapes. Every shape is a box with rounded edges; spheres and capsules are special cases |
 | `trajectory` | The motion as a cubic B-spline, and sampling it |
 | `planner` | Runs a plan from request to result, using the pieces below |
-| `seeds` | First guesses: a straight line, or a path found by searching around obstacles |
+| `path_search` | Searches for a path around obstacles (RRT-Connect) |
+| `seeds` | Turns a straight line or a path into a first guess for the optimizer |
 | `optimizer`, `banded` | Turns a guess into a fast motion. `banded` solves the linear system for each step |
 | `limits` | Checks a motion against position, speed, acceleration, jerk and motor limits |
 | `clearance` | Checks a motion for collisions |
@@ -74,8 +76,8 @@ flowchart TD
    penalties that grow until they are met, so its result can still be slightly outside them.
 4. **Check.** `limits` and `clearance` then test the result separately. A motion slightly over a limit is slowed
    down to meet it. One that still fails is dropped, never returned.
-5. **Search if needed.** If the straight line was blocked or failed, `seeds` searches for paths around the
-   obstacles (RRT-Connect), and each is optimized and checked in the same way.
+5. **Search if needed.** If the straight line was blocked or failed, `path_search` looks for paths around
+   the obstacles, and each is optimized and checked in the same way.
 6. **Finish.** The fastest motion that passed wins. If there is none, `diagnose` looks for a root cause, such as
    a motor too weak to hold the arm.
 
@@ -113,7 +115,7 @@ request gives the same plan unless it runs out of time.
 | A configuration field | `config.cpp`, then [configuration.md](configuration.md) |
 | A joint or motor limit | `limits.cpp` to check it, `optimizer.cpp` to plan within it |
 | A collision shape | `Shape` in `model.hpp`, if it can be written as a rounded box |
-| A better first guess | `seeds.cpp` |
+| A better first guess | `seeds.cpp`, or `path_search.cpp` for paths around obstacles |
 | A clearer failure message | `diagnose.cpp` |
 
 `core/tests/` covers each layer: `geometry_test` (distances), `model_test` (kinematics and dynamics),

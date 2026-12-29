@@ -1,9 +1,9 @@
 #pragma once
 #include <chrono>
 
-#include "trajopt/model.hpp"
+#include "swoop/model.hpp"
 
-namespace trajopt {
+namespace swoop {
 
 using Clock = std::chrono::steady_clock;
 
@@ -38,4 +38,4 @@ struct Boundary {
   }
 };
 
-}  // namespace trajopt
+}  // namespace swoop

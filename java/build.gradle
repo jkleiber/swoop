@@ -78,12 +78,12 @@ platforms.each { platform, extraArgs ->
         }
 
         commandLine(['cmake', '-S', repo, '-B', buildDir, '-DCMAKE_BUILD_TYPE=Release',
-                     '-DTRAJOPT_BUILD_TESTS=OFF', '-DTRAJOPT_BUILD_JNI=ON',
-                     "-DTRAJOPT_JAVA_HOME=${System.getProperty('java.home')}"] + extraArgs)
+                     '-DSWOOP_BUILD_TESTS=OFF', '-DSWOOP_BUILD_JNI=ON',
+                     "-DSWOOP_JAVA_HOME=${System.getProperty('java.home')}"] + extraArgs)
     }
     tasks.register("compileNative-${platform}", Exec) {
         dependsOn "configureNative-${platform}"
-        commandLine 'cmake', '--build', buildDir, '--config', 'Release', '--parallel', '--target', 'trajopt_jni'
+        commandLine 'cmake', '--build', buildDir, '--config', 'Release', '--parallel', '--target', 'swoop_jni'
     }
 }
 
@@ -91,7 +91,7 @@ tasks.register('copyNative', Sync) {
     platforms.keySet().each { platform ->
         dependsOn "compileNative-${platform}"
         from(new File(repo, "build-jni-${platform}")) {
-            include '**/libtrajopt_jni.so', '**/libtrajopt_jni.dylib', '**/trajopt_jni.dll'
+            include '**/libswoop_jni.so', '**/libswoop_jni.dylib', '**/swoop_jni.dll'
             eachFile { path = "native/${platform}/${name}" }
             includeEmptyDirs = false
         }

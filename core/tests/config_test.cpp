@@ -4,9 +4,9 @@
 
 #include <numbers>
 
-#include "trajopt/config.hpp"
+#include "swoop/config.hpp"
 
-using namespace trajopt;
+using namespace swoop;
 
 namespace {
 

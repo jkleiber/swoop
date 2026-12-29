@@ -1,4 +1,4 @@
-declare module '*/wasm/trajopt.js' {
+declare module '*/wasm/swoop.js' {
   const create: (options: { locateFile: () => string }) => Promise<import('./core').Core>;
   export default create;
 }

@@ -1,8 +1,8 @@
 #pragma once
 
-#include "trajopt/planner.hpp"
+#include "swoop/planner.hpp"
 
-namespace trajopt {
+namespace swoop {
 
 struct MotorPoint {
   double current, voltage, supply;
@@ -22,4 +22,4 @@ Validation validateLimits(const RobotModel& model, const Trajectory& traj);
 // slack is the smallest distance minus floor over all pairs, in metres.
 double severity(const RobotModel& model, const Validation& v, double slack);
 
-}  // namespace trajopt
+}  // namespace swoop

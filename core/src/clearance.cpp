@@ -1,9 +1,9 @@
-#include "clearance.hpp"
+#include "swoop/internal/clearance.hpp"
 
 #include <algorithm>
 #include <cmath>
 
-namespace trajopt {
+namespace swoop {
 namespace {
 
 // Largest unchecked motion when a pair sits right at its floor. Kept well below
@@ -132,4 +132,4 @@ void recordClearance(const RobotModel& model, const ClearanceResult& c, Validati
   }
 }
 
-}  // namespace trajopt
+}  // namespace swoop

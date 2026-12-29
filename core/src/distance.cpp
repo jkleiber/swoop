@@ -8,9 +8,9 @@
 #include <array>
 #include <cmath>
 
-#include "trajopt/model.hpp"
+#include "swoop/model.hpp"
 
-namespace trajopt {
+namespace swoop {
 namespace {
 
 struct Box {
@@ -380,4 +380,4 @@ Distance shapeDistance(const Shape& sa, const Pose& Ta, const Shape& sb, const P
   return out;
 }
 
-}  // namespace trajopt
+}  // namespace swoop

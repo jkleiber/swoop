@@ -1,10 +1,10 @@
 #pragma once
 #include <string>
 
-#include "trajopt/model.hpp"
-#include "trajopt/planner.hpp"
+#include "swoop/model.hpp"
+#include "swoop/planner.hpp"
 
-namespace trajopt {
+namespace swoop {
 
 struct Config {
   RobotModel model;
@@ -16,4 +16,4 @@ struct Config {
 Config parseConfig(const std::string& json);
 Config loadConfigFile(const std::string& path);
 
-}  // namespace trajopt
+}  // namespace swoop

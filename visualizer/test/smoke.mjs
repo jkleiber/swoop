@@ -486,23 +486,23 @@ test('a walk through the page', async () => {
   // A box can be fitted to one piece of a part: here the bar joining the tops of
   // the uprights in base.stl. The elevator is raised, so nothing else is there.
   await page.click('#fit-piece');
-  await page.mouse.move(878, 368);
+  await page.mouse.move(908, 368);
   assert((await highlighted()).count > 300, 'the piece is previewed');
   await shot('3-pick');
 
   // Dragging must not add a box.
   await page.mouse.down();
-  await page.mouse.move(960, 400);
+  await page.mouse.move(990, 400);
   await page.mouse.up();
-  await page.mouse.move(960, 400);
+  await page.mouse.move(990, 400);
   await page.mouse.down();
-  await page.mouse.move(878, 368);
+  await page.mouse.move(908, 368);
   await page.mouse.up();
   assert.equal((await page.$$('.shape')).length, shapesBefore - 1, 'orbiting does not add a box');
 
   // Clicking must add a box that matches the bar.
   await new Promise((resolve) => setTimeout(resolve, 300)); // orbit settles
-  await page.mouse.click(878, 368);
+  await page.mouse.click(908, 368);
   assert.equal(await text('.shape.selected .card-name'), 'base: base');
   const bar = (await config()).base.collision.at(-1);
   near(bar.size, [0.025, 0.44, 0.025], 'bar size');

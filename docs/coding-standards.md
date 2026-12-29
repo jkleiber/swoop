@@ -102,5 +102,24 @@ The C++ checks use clang-format and clang-tidy, set up in `.clang-format` and `.
 Editors that use clangd show most of these problems as you type, but `ctest` is the full check. See
 [Editor setup](../README.md#editor-setup).
 
-These are left to review: naming the parts of long expressions, blank lines, comments, units and file size. So are
-short member names and `one = two = 3` in TypeScript and JavaScript.
+### Before each commit
+
+`./scripts/setup-hooks.sh` makes git run the quick checks before each commit. It has to be run once in each clone. The
+checks depend on which files are being committed:
+
+- **C++**: the build, unit tests and formatting, and clang-tidy on the `.cpp` files being committed
+- **Java**: Checkstyle
+- **Visualizer**: Biome, types and the tests that need no browser
+
+A check whose tools are not set up is skipped with a message. `git commit --no-verify` skips them all.
+
+### On pull requests
+
+`.github/workflows/checks.yml` runs all of these checks and every test on each pull request. Its last job,
+"All checks", passes only if every other job does, so it is the only one that GitHub has to require before merging.
+To add another kind of test, such as simulation, add a job and list it under `needs` in "All checks".
+
+### Left to review
+
+No tool checks blank lines, comments, units, file size, or whether the parts of a long expression have names. In
+TypeScript and JavaScript, short member names and `one = two = 3` also go unnoticed.

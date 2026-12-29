@@ -21,6 +21,10 @@ java {
     withJavadocJar()
 }
 
+// Without this, Java 17 reads the sources in the system's encoding, which is not UTF-8 on Windows.
+tasks.withType(JavaCompile).configureEach { options.encoding = 'UTF-8' }
+javadoc { options.encoding = 'UTF-8' }
+
 // The jar bundles one native library per platform under /native/<os>-<arch>.
 // This builds the one for the machine it runs on and, if an ARM64
 // cross-compiler is installed, linux-arm64. Libraries built elsewhere can be dropped

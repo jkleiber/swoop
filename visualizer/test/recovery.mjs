@@ -31,10 +31,16 @@ await page.evaluateOnNewDocument(() => {
     }
   };
 
+  window.requestCount = 0; // under way, without those that a test holds
   const realFetch = window.fetch;
   window.fetch = async (resource, options) => {
     await pass(`${options?.method ?? 'GET'} ${String(resource).split('/').pop()}`);
-    return realFetch(resource, options);
+    window.requestCount++;
+    try {
+      return await realFetch(resource, options);
+    } finally {
+      window.requestCount--;
+    }
   };
   const realRead = Blob.prototype.arrayBuffer;
   File.prototype.arrayBuffer = async function () {
@@ -120,6 +126,9 @@ function scenario(name, run) {
     problems.length = 0;
     await open();
     await run();
+
+    // A save that is still under way would meet the files of the next test.
+    await page.waitForFunction(() => window.requestCount === 0 && document.getElementById('save').textContent !== 'Saving…');
     assert.deepEqual(problems, []);
   });
 }
@@ -337,6 +346,7 @@ scenario('a corrected robot gets its CAD, but another robot does not', async () 
   await apply();
   await eventually(async () => (await partNames()).length, 5);
   assert.equal(await errorText(), '');
+  await status('^Saved to');
 
   // Another robot is already loading when the text is applied, and opens before the CAD arrives.
   writeFileSync(path, broken);

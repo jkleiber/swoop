@@ -15,7 +15,7 @@ body {
   margin: 0;
   height: 100vh;
   display: grid;
-  grid-template-columns: 460px minmax(0, 1fr);
+  grid-template-columns: 490px minmax(0, 1fr);
   background: var(--bg);
   color: var(--text);
   font: 14px/1.45 system-ui, sans-serif;

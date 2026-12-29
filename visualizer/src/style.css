@@ -25,8 +25,11 @@ header, section, details { padding: 14px 16px; border-bottom: 1px solid var(--li
 header, .row { display: flex; gap: 8px; align-items: center; }
 header select { flex: 1; min-width: 0; }
 h2 { margin: 0 0 10px; font-size: 14px; font-weight: 600; }
+h3 { margin: 14px 0 6px; font-size: 13px; font-weight: 600; }
 p { margin: 0 0 10px; }
 .hint, .muted { color: var(--muted); }
+#save { display: flex; flex-wrap: wrap; gap: 6px 8px; align-items: center; margin: 0; padding: 7px 16px; border-bottom: 1px solid var(--line); color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
+#save.problem { background: #40211f; color: #ffc9c3; }
 #error { margin: 0; padding: 10px 16px; background: #40211f; color: #ffc9c3; overflow-wrap: anywhere; }
 button, select, input[type='number'], input[type='text'], textarea {
   font: inherit;
@@ -65,7 +68,8 @@ thead th { color: var(--muted); font-size: 12px; }
 .part .row { flex-wrap: wrap; }
 #shapes, #fit-hint { margin-top: 10px; }
 #fit-piece[aria-pressed='true'] { border-color: var(--selected); color: var(--selected); }
-.shape { display: grid; grid-template-columns: 1fr auto; align-items: center; padding: 4px 16px; }
+.shape, .ignored { display: grid; grid-template-columns: 1fr auto; align-items: center; padding: 4px 16px; }
+.ignored .hint { grid-column: 1 / -1; margin: 0; font-size: 12px; }
 .shape .fields { grid-column: 1 / -1; grid-row: 2; padding: 6px 0; }
 .shape:not(.selected) .fields { display: none; } /* one open at a time keeps the list short */
 .shape .row > * { flex: 1; min-width: 0; }

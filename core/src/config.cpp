@@ -275,12 +275,10 @@ void parseCollision(const json& root, RobotModel& model) {
 
   std::map<std::pair<ShapeId, ShapeId>, double> pairs;
   if (mode == "all") {
+    // Stages joined by a joint are included: they can fold into each other.
     for (const ShapeId& a : ids)
       for (const ShapeId& b : ids) {
         if (!(a < b) || a.body == b.body) continue;
-        // Links joined directly by a joint touch by construction.
-        const bool adjacent = model.stages[b.body - 1].parent + 1 == a.body;
-        if (adjacent && !isWorld(a)) continue;
         pairs[{a, b}] = margin;
       }
   }

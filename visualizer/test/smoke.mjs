@@ -3,7 +3,8 @@
 // Uses the browser installed by `npm run test:setup`, or the one named by CHROME
 // (Puppeteer needs a recent version). Set SCREENSHOTS to a folder to keep images.
 import assert from 'node:assert/strict';
-import { globSync, readFileSync } from 'node:fs';
+import { cpSync, globSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import puppeteer from 'puppeteer-core';
 import { preview } from 'vite';
@@ -12,6 +13,11 @@ const root = fileURLToPath(new URL('..', import.meta.url));
 const chrome =
   process.env.CHROME ?? globSync('../.tools/browser/chrome-headless-shell/*/*/chrome-headless-shell', { cwd: root }).map((p) => root + p)[0];
 assert(chrome, 'No browser: run "npm run test:setup" or set CHROME');
+
+// Edits are saved to disk, so work on a copy of the examples.
+const folder = mkdtempSync(`${tmpdir()}/trajopt-`);
+cpSync(new URL('../../examples', import.meta.url), folder, { recursive: true });
+process.env.TRAJOPT_ROBOTS = folder;
 
 const server = await preview({ root, preview: { port: 0, host: '127.0.0.1' }, logLevel: 'error' });
 const browser = await puppeteer.launch({
@@ -26,13 +32,16 @@ try {
   const page = await browser.newPage();
   await page.setViewport({ width: 1280, height: 800 });
   page.setDefaultTimeout(15000);
+  await page.evaluateOnNewDocument(() => {
+    window.readConfig = (text) => JSON.parse(text.replace(/("(?:\\.|[^"\\])*")|\/\/[^\n]*|\/\*[\s\S]*?\*\//g, '$1'));
+  });
   const problems = [];
   page.on('pageerror', (e) => problems.push(String(e)));
   page.on('console', (m) => m.type() === 'error' && problems.push(m.text()));
 
   const shot = async (name) => process.env.SCREENSHOTS && page.screenshot({ path: `${process.env.SCREENSHOTS}/${name}.png` });
   const text = (selector) => page.$eval(selector, (e) => e.textContent);
-  const config = () => page.$eval('#config', (e) => JSON.parse(e.value));
+  const config = () => page.$eval('#config', (e) => readConfig(e.value));
   const errorText = () => page.$eval('#error', (e) => (e.hidden ? '' : e.textContent));
   const setSlider = (selector, value) =>
     page.$eval(selector, (e, v) => { e.value = v; e.dispatchEvent(new Event('input')); }, String(value));
@@ -93,6 +102,76 @@ try {
   assert((await highlighted()).count > 300, 'still highlighted after an edit');
   await page.$eval('.part input', (e) => { e.value = '0'; e.dispatchEvent(new Event('change')); });
   await page.click('.part .card-name');
+
+  // Edits are saved to the robot's own file, changing nothing else in it.
+  const path = `${folder}/elevator_arm.json`;
+  const disk = () => readFileSync(path, 'utf8');
+  const original = readFileSync(new URL('../../examples/elevator_arm.json', import.meta.url), 'utf8');
+  const status = (pattern) => page.waitForFunction((p) => new RegExp(p).test(document.getElementById('save').textContent), {}, pattern);
+  const button = async (label) => page.$$eval('#save button', (l, t) => l.find((b) => b.textContent === t).click(), label);
+  await status('^Saved to .*/elevator_arm\\.json');
+  writeFileSync(path, original);
+  await page.reload();
+  await page.waitForSelector('body[data-ready]');
+  await page.click('#blank-box');
+  await status('^Saved to');
+  const lines = original.split('\n');
+  assert.deepEqual(disk().split('\n').filter((l) => !lines.includes(l)).length, 2, 'the new box, and a comma on the line before');
+  assert.match(disk(), /\/\/ Two-stage cascade elevator/, 'comments are kept');
+  await page.reload();
+  await page.waitForSelector('body[data-ready]');
+  assert(await page.$('[aria-label="Remove box"]'), 'the box is still there after a reload');
+
+  // A file changed by something else is not overwritten without asking.
+  const outside = disk().replace('"Elevator arm"', '"Edited elsewhere"');
+  writeFileSync(path, outside);
+  await page.click('[aria-label="Remove box"]');
+  await status('changed outside this page');
+  assert.equal(disk(), outside);
+  await button('Overwrite it');
+  await status('^Saved to');
+  assert.equal(disk(), original, 'removing the box restores the file exactly');
+  writeFileSync(path, outside);
+  await page.click('#blank-box');
+  await status('changed outside this page');
+  await shot('1-conflict');
+  await button('Load the file');
+  await status('^Saved to');
+  assert.equal((await config()).name, 'Edited elsewhere');
+  await page.click('[aria-label="Remove box"]');
+  await status('^Saved to');
+  await page.waitForFunction(() => document.getElementById('save').textContent.startsWith('Saved to'));
+
+  // A mistake is never saved, and other web sites cannot write.
+  const beforeMistake = disk();
+  const valid = await page.$eval('#config', (e) => e.value);
+  await page.$eval('#config', (e) => { e.value = e.value.replace('"axis"', '"axes"'); document.getElementById('apply').click(); });
+  assert.match(await errorText(), /axes: unknown field/);
+  assert.equal(disk(), beforeMistake);
+  await page.$eval('#config', (e, v) => { e.value = v; document.getElementById('apply').click(); }, valid);
+  const url = `${server.resolvedUrls.local[0]}robots/`;
+  const put = (name, origin, text) =>
+    fetch(url + name, { method: 'PUT', headers: { 'content-type': 'application/json', ...(origin && { origin }) }, body: JSON.stringify({ base: beforeMistake, text }) }).then((r) => r.status);
+  assert.equal(await put('elevator_arm.json', 'http://elsewhere.example', beforeMistake), 403);
+  assert.equal(await put('elevator_arm.json', null, beforeMistake), 403);
+  assert.equal(await put('elevator_arm.json', new URL(url).origin, '{ nope'), 400);
+  assert.equal(await put('new.json', new URL(url).origin, beforeMistake), 404);
+  assert.equal(await put('..%2Fpackage.json', new URL(url).origin, beforeMistake), 404);
+  assert.equal(disk(), beforeMistake);
+
+  // A file that is already broken can be corrected, but not edited around.
+  writeFileSync(`${folder}/six_axis.json`, readFileSync(`${folder}/six_axis.json`, 'utf8').replace('"stages"', '"stagez"'));
+  const broken = readFileSync(`${folder}/six_axis.json`, 'utf8');
+  await page.select('#example', 'six_axis.json');
+  await page.waitForFunction(() => /stagez/.test(document.getElementById('error').textContent));
+  await page.click('#blank-box');
+  assert.match(await errorText(), /Correct the configuration first/);
+  assert.equal(readFileSync(`${folder}/six_axis.json`, 'utf8'), broken);
+  await page.$eval('#config', (e) => { e.value = e.value.replace('"stagez"', '"stages"'); document.getElementById('apply').click(); });
+  await status('^Saved to .*/six_axis\\.json');
+  assert.match(readFileSync(`${folder}/six_axis.json`, 'utf8'), /"stages"/);
+  await page.select('#example', 'elevator_arm.json');
+  await page.waitForFunction(() => document.querySelectorAll('.part').length === 5);
 
   // Plan a move and play it to the end.
   await goal(0.6, 1.2, -0.8);
@@ -163,10 +242,44 @@ try {
   await page.click('#contacts button');
   assert.equal((await config()).collision.ignore.length, ignoredBefore + 1);
 
+  // Ignored pairs are listed, highlight their shapes, and can be checked again.
+  const ignored = () => page.$$eval('#ignored .card-name', (l) => l.map((e) => e.textContent));
+  assert.deepEqual(await ignored(), ['base and elevator', 'base/chassis and shoulder/tube']);
+  await page.click('#ignored .card:nth-child(2) .card-name');
+  assert((await highlighted()).count > 300, 'both shapes light up');
+  await shot('3-ignored');
+  assert(!(await text('#contacts')).includes('base/chassis'));
+  await page.click('#ignored .card:nth-child(2) .small');
+  assert.deepEqual(await ignored(), ['base and elevator']);
+  assert.match(await text('#contacts'), /base\/chassis and shoulder\/tube/, 'checked again');
+  await page.click('#ignored .card:nth-child(1) .small');
+  assert.match(await text('#ignored'), /None/, 'joined stages are not ignored by themselves');
+  assert.deepEqual((await config()).collision.ignore, []);
+  // Folding the wrist back onto the arm is a collision, though a joint connects them.
+  await goal(0.6, 1.2, 2.4);
+  assert.match(await text('#contacts'), /At the goal: shoulder\/tube and wrist\/gripper overlap/);
+  await goal(0, -1.4, 0);
+  // With "default": "none", whatever is not listed is shown as unchecked.
+  await page.$eval('#config', (e) => {
+    const c = readConfig(e.value);
+    c.collision.default = 'none';
+    e.value = JSON.stringify(c);
+    document.getElementById('apply').click();
+  });
+  assert((await ignored()).includes('base and shoulder'));
+  assert(!(await ignored()).includes('shoulder and wrist'), 'listed under "pairs"');
+  await page.$eval('#config', (e) => {
+    const c = readConfig(e.value);
+    c.collision.default = 'all';
+    c.collision.ignore = [['base', 'elevator'], ['base/chassis', 'shoulder/tube']];
+    e.value = JSON.stringify(c);
+    document.getElementById('apply').click();
+  });
+
   // Added collision boxes can be edited, moved to another stage and removed,
   // and rules that mention them stay valid.
   const field = (label) => `.shape.selected [aria-label="${label}"]`;
-  const edited = (check) => page.waitForFunction((f) => new Function('c', `return ${f}`)(JSON.parse(document.getElementById('config').value)), {}, check);
+  const edited = (check) => page.waitForFunction((f) => new Function('c', `return ${f}`)(readConfig(document.getElementById('config').value)), {}, check);
   const type = async (label, value) => {
     await page.click(field(label), { count: 3 });
     await page.keyboard.type(String(value));
@@ -186,13 +299,13 @@ try {
 
   // Point both kinds of rule at it, then rename it.
   await page.$eval('#config', (e) => {
-    const c = JSON.parse(e.value);
+    const c = readConfig(e.value);
     c.collision.ignore.push(['shoulder/arm', 'world/floor']);
     c.collision.pairs.push({ a: 'shoulder/arm', b: 'base', margin: 0.04 });
     e.value = JSON.stringify(c);
     document.getElementById('apply').click();
   });
-  const original = (await config()).collision;
+  const rulesBefore = (await config()).collision;
   await type('Name', 'cover');
   await edited('c.stages[2].collision[1].name === "cover"');
   let rules = (await config()).collision;
@@ -222,8 +335,8 @@ try {
   await page.click('.shape.selected .remove');
   assert.equal((await page.$$('.shape')).length, shapesBefore);
   rules = (await config()).collision;
-  assert.equal(rules.ignore.length, original.ignore.length - 1);
-  assert.equal(rules.pairs.length, original.pairs.length - 1);
+  assert.equal(rules.ignore.length, rulesBefore.ignore.length - 1);
+  assert.equal(rules.pairs.length, rulesBefore.pairs.length - 1);
   assert.equal(await errorText(), '');
   // The last shape on a stage takes the rules for the whole stage with it.
   await page.click('[aria-label="Remove top_bar"]');
@@ -308,11 +421,14 @@ try {
   await page.setViewport({ width: 390, height: 800 });
   await shot('6-narrow');
 
-  assert.deepEqual(problems, []);
+  // The browser logs the two save conflicts made on purpose above.
+  assert.equal(problems.filter((p) => p.includes('409 (Conflict)')).length, 2);
+  assert.deepEqual(problems.filter((p) => !p.includes('409 (Conflict)')), []);
   console.log('visualizer smoke test passed');
 } finally {
   await browser.close();
   await new Promise((r) => server.httpServer.close(r));
+  rmSync(folder, { recursive: true });
 }
 
 /** Boxes given in Z-up robot coordinates, written as Y-up glTF. */

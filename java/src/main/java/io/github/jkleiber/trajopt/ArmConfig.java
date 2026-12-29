@@ -81,7 +81,7 @@ public final class ArmConfig {
       return this;
     }
 
-    /** Checks only pairs added with {@link #checkCollision}, instead of all non-adjacent ones. */
+    /** Checks only pairs added with {@link #checkCollision}, instead of every pair. */
     public Builder onlyExplicitCollisions() {
       collision.put("default", "none");
       return this;

@@ -1,5 +1,7 @@
 #include <gtest/gtest.h>
 
+#include <algorithm>
+
 #include <numbers>
 
 #include "trajopt/config.hpp"
@@ -37,18 +39,20 @@ void expectError(const std::string& json, const std::string& fragment) {
 
 }  // namespace
 
-TEST(Config, DefaultPairsSkipAdjacentLinksButNotObstacles) {
-  // base-a, a-b, b-c are adjacent; wall is checked against every stage.
-  EXPECT_EQ(pairNames(arm("")).size(), 3u + 3u);
+TEST(Config, EveryPairIsCheckedByDefault) {
+  // Four bodies, including those joined by a joint, and the wall against each stage.
+  const auto names = pairNames(arm(""));
+  EXPECT_EQ(names.size(), 6u + 3u);
+  EXPECT_NE(std::find(names.begin(), names.end(), "a/s and b/s"), names.end());
 }
 
 TEST(Config, IgnoreAndExplicitPairs) {
-  EXPECT_EQ(pairNames(arm(R"({"ignore":[["a","c"],["world","a/s"]]})")).size(), 4u);
+  EXPECT_EQ(pairNames(arm(R"({"ignore":[["a","c"],["world","a/s"]]})")).size(), 7u);
   const auto only = pairNames(arm(R"({"default":"none","pairs":[{"a":"c","b":"world/wall"}]})"));
   ASSERT_EQ(only.size(), 1u);
   EXPECT_EQ(only[0], "world/wall and c/s");
   const auto m = parseConfig(arm(R"({"margin":0.05,"pairs":[{"a":"a","b":"b","margin":0.2}]})")).model;
-  ASSERT_EQ(m.pairs.size(), 7u);  // an explicit pair overrides adjacency
+  ASSERT_EQ(m.pairs.size(), 9u);
   int custom = 0;
   for (const auto& p : m.pairs) custom += p.margin == 0.2;
   EXPECT_EQ(custom, 1);

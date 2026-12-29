@@ -17,7 +17,9 @@
       "collision": [{ "name": "upper", "type": "capsule", "from": [0, 0, 0], "to": [0, 0, 0.4], "radius": 0.05 }] },
     { "name": "j3", "type": "rotational", "axis": [0, 1, 0], "origin": { "xyz": [0, 0, 0.4] },
       "limits": { "position": [-2.5, 2.5], "velocity": 3.0, "acceleration": 18, "jerk": 350 },
-      "collision": [{ "name": "fore", "type": "capsule", "from": [0, 0, 0], "to": [0, 0, 0.35], "radius": 0.04 }] },
+      "collision": [
+        { "name": "elbow", "type": "capsule", "from": [0, 0, 0], "to": [0, 0, 0.16], "radius": 0.04 },
+        { "name": "fore", "type": "capsule", "from": [0, 0, 0.16], "to": [0, 0, 0.35], "radius": 0.04 }] },
     { "name": "j4", "type": "rotational", "axis": [0, 0, 1], "origin": { "xyz": [0, 0, 0.35] },
       "limits": { "position": [-3.0, 3.0], "velocity": 5.0, "acceleration": 30, "jerk": 600 } },
     { "name": "j5", "type": "rotational", "axis": [0, 1, 0], "origin": { "xyz": [0, 0, 0.05] },
@@ -27,5 +29,8 @@
       "limits": { "position": [-3.0, 3.0], "velocity": 6.0, "acceleration": 40, "jerk": 800 },
       "collision": [{ "name": "tool", "type": "box", "size": [0.12, 0.04, 0.1], "origin": { "xyz": [0, 0, 0.07] } }] }
   ],
-  "collision": { "margin": 0.015, "ignore": [["j3", "j5"], ["j5", "j6"]] }
+  "collision": { "margin": 0.015,
+    // Shapes that always overlap where their joint is. "j3/fore" is still checked against "j2", so
+    // the arm cannot fold onto itself.
+    "ignore": [["base", "j1"], ["j1", "j2"], ["j2", "j3/elbow"], ["j3", "j5"], ["j5", "j6"]] }
 }

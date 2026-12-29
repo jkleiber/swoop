@@ -66,8 +66,12 @@ Shapes sit in the frame of the stage that owns them:
 { "name": "tip",  "type": "sphere", "center": [0, 0, 0], "radius": 0.05 }
 ```
 
-By default every shape is checked against every other, except on the same stage or on two stages
-joined directly by a joint, which touch by design. Obstacles are checked against every stage.
+Every shape is checked against every other, unless both are on the same stage. That includes stages
+joined directly by a joint, since they can fold into each other. Nothing is ignored unless you say so.
+
+Shapes that meet at a joint overlap in every pose, so the planner reports a collision at the start.
+Either end them short of the joint, or split off the piece at the joint and ignore only that, so the
+rest is still checked. Ignore a whole stage pair only if it cannot collide within its joint limits.
 
 ```jsonc
 "collision": {

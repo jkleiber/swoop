@@ -1,7 +1,9 @@
 import { defaultUnit, defaultUp, hasFixedUnit, isCad, loadCad, UNITS, type CadPart } from './cad';
 import { bodyConfig, changeShape, checkVisuals, findVisual, ownerName, shapeList, shapeName, uniqueShapeName, WORLD, type RobotConfig, type ShapeConfig, type Visual } from './config';
 import { loadCore, type Joint, type Plan, type Planner } from './core';
+import { patchJson } from './patch';
 import { reframeShape, RobotView } from './scene';
+import { listRobots, type Robot } from './store';
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 const el = <K extends keyof HTMLElementTagNameMap>(
@@ -14,14 +16,15 @@ const el = <K extends keyof HTMLElementTagNameMap>(
   return e;
 };
 
-const examples = import.meta.glob<string>('../../examples/*.json', { query: '?raw', import: 'default' });
-const exampleCad = import.meta.glob<string>('../../examples/cad/**/*', { query: '?url', import: 'default' });
-
-const core = await loadCore();
+const [core, { folder, robots }] = await Promise.all([loadCore(), listRobots()]);
 const view = new RobotView($('view'));
 
 let planner: Planner;
 let config: RobotConfig;
+let source = ''; // the text `config` was read from, comments included
+let robot: Robot | null = null; // where `source` is saved
+let saved = ''; // the text in that file
+let broken = false; // `source` could not be read, so `config` is not what it says
 let joints: Joint[] = [];
 let parts: CadPart[] = [];
 let selected: string | null = null; // partKey or shapeKey of the highlighted item
@@ -66,6 +69,8 @@ function loadConfig(json: string) {
   planner?.delete();
   planner = loaded.planner;
   config = parsed;
+  source = json;
+  broken = false;
 
   const old = new Map(joints.map((j, i) => [j.name, [current[i], goal[i]]]));
   joints = planner.joints();
@@ -77,7 +82,7 @@ function loadConfig(json: string) {
   acceleration = joints.map(() => 0);
   plan = null;
   playing = null;
-  $<HTMLTextAreaElement>('config').value = json.trim();
+  $<HTMLTextAreaElement>('config').value = json;
   view.setRobot(planner.bodies().length, planner.shapes());
   buildJoints();
   showPlan();
@@ -87,10 +92,73 @@ function loadConfig(json: string) {
 
 /** Applies an edit made through the UI, and reflects it in the JSON editor. */
 function editConfig(edit: (c: RobotConfig) => void) {
+  if (broken) throw new Error('Correct the configuration first, then press Apply.');
   const next = structuredClone(config);
   edit(next);
-  loadConfig(JSON.stringify(next, null, 2));
+  loadConfig(patchJson(source, next));
+  void save();
 }
+
+// ---------------------------------------------------------------- saving
+
+let saving = false;
+
+/** Writes the configuration to its file. Edits made meanwhile are saved after. */
+async function save() {
+  if (saving || source === saved) return;
+  const target = robot;
+  if (!target?.save) {
+    showSave('Not saved: this robot has no file on the server. Use Download to keep your changes.', true);
+    return;
+  }
+  saving = true;
+  try {
+    while (robot === target && source !== saved) {
+      const text = source;
+      showSave('Saving…');
+      const theirs = await target.save(saved, text);
+      if (robot !== target) break;
+      if (theirs !== null) {
+        showConflict(target, theirs);
+        break;
+      }
+      saved = text;
+      showSave(`Saved to ${folder}/${target.name}`);
+    }
+  } catch (e) {
+    const retry = el('button', { className: 'small', textContent: 'Try again' });
+    retry.onclick = () => void save();
+    if (robot === target) showSave(`Not saved: ${e instanceof Error ? e.message : e}.`, true, retry);
+  } finally {
+    saving = false;
+  }
+  if (robot !== target) void save(); // the new robot was edited while this one was saving
+}
+
+function showSave(message: string, problem = false, ...actions: Node[]) {
+  $('save').className = problem ? 'problem' : '';
+  $('save').replaceChildren(el('span', { textContent: message }), ...actions);
+}
+
+function showConflict(target: Robot, theirs: string) {
+  const load = el('button', { className: 'small', textContent: 'Load the file' });
+  load.onclick = guard(() => {
+    loadConfig(theirs);
+    saved = source;
+    showSave(`Saved to ${folder}/${target.name}`);
+  });
+  const keep = el('button', { className: 'small', textContent: 'Overwrite it' });
+  keep.onclick = () => {
+    saved = theirs;
+    void save();
+  };
+  showSave(`Not saved: ${target.name} was changed outside this page.`, true, load, keep);
+}
+
+const mayDiscard = () => source === saved || confirm('Your latest changes are not saved. Discard them?');
+addEventListener('beforeunload', (e) => {
+  if (source !== saved) e.preventDefault();
+});
 
 const clamp = (x: number, j: Joint) => Math.min(Math.max(x, j.lower), j.upper);
 const format = (x: number, j: Joint) =>
@@ -294,6 +362,7 @@ function placeParts() {
   view.setParts(placed, zero);
   buildParts();
   buildShapes();
+  buildIgnored();
   select(selected);
   refresh();
 }
@@ -333,12 +402,20 @@ const allShapes = () =>
       ((owner === WORLD ? config.obstacles : bodyConfig(config, owner).collision) ?? []).map((shape, index) => ({ owner, shape, index, name: shapeName(shape, index) })),
     );
 
+type NamedShape = ReturnType<typeof allShapes>[number];
+const fullName = (s: NamedShape) => `${ownerName(config, s.owner)}/${s.name}`;
+/** Whether a name in a collision rule, "body" or "body/shape", covers a shape. */
+const named = (s: NamedShape, rule: string) => rule === ownerName(config, s.owner) || rule === fullName(s);
+
 function select(key: string | null) {
   selected = key;
-  const shape = allShapes().find((s) => shapeKey(s.owner, s.name) === key);
+  const [kind, a, b] = key?.split('\n') ?? [];
+  const shapes = allShapes().filter((s) =>
+    kind === 'pair' ? named(s, a) || named(s, b) : shapeKey(s.owner, s.name) === key,
+  );
   view.select(
     parts.find((p) => partKey(p) === key) ??
-      (shape ? { body: Math.max(shape.owner, 0), name: shape.name, obstacle: shape.owner === WORLD } : null),
+      shapes.map((s) => ({ body: Math.max(s.owner, 0), name: s.name, obstacle: s.owner === WORLD })),
   );
   for (const card of document.querySelectorAll<HTMLElement>('.card')) {
     const on = card.dataset.key === key;
@@ -396,6 +473,46 @@ function numbers(label: string, values: number[], scale: number, change: (next: 
 }
 
 const DEGREES = 180 / Math.PI;
+
+/** Lists what is never checked: the ignore rules and, if only listed pairs are checked, all others. */
+function buildIgnored() {
+  const pairKey = (a: string, b: string) => `pair\n${a}\n${b}`;
+  const checked = new Set(planner.checkedPairs());
+  const isChecked = (a: NamedShape, b: NamedShape) => checked.has(`${fullName(a)} and ${fullName(b)}`) || checked.has(`${fullName(b)} and ${fullName(a)}`);
+  const shapes = allShapes();
+  const rules = config.collision?.ignore ?? [];
+  const covers = ([x, y]: [string, string], a: NamedShape, b: NamedShape) => (named(a, x) && named(b, y)) || (named(a, y) && named(b, x));
+
+  // Shape pairs that no rule mentions, by the two bodies they are on.
+  const unlisted = new Map<string, { a: NamedShape; b: NamedShape; skipped: boolean }[]>();
+  shapes.forEach((a, i) => {
+    for (const b of shapes.slice(i + 1)) {
+      if (Math.max(a.owner, 0) === Math.max(b.owner, 0) || rules.some((r) => covers(r, a, b))) continue;
+      const key = `${a.owner} ${b.owner}`;
+      if (!unlisted.has(key)) unlisted.set(key, []);
+      unlisted.get(key)!.push({ a, b, skipped: !isChecked(a, b) });
+    }
+  });
+  const skipped = [...unlisted.values()].flatMap((list): [string, string][] =>
+    list.every((p) => p.skipped)
+      ? [[ownerName(config, list[0].a.owner), ownerName(config, list[0].b.owner)]]
+      : list.filter((p) => p.skipped).map((p) => [fullName(p.a), fullName(p.b)]),
+  );
+
+  const cards = [
+    ...rules.map(([a, b], index) => {
+      const restore = el('button', { className: 'small', textContent: 'Check again', title: 'Remove this ignore rule' });
+      restore.onclick = guard(() => editConfig((cfg) => cfg.collision!.ignore!.splice(index, 1)));
+      const box = card('ignored', pairKey(a, b), `${a} and ${b}`, restore);
+      const partly = shapes.some((x) => shapes.some((y) => covers([a, b], x, y) && isChecked(x, y)));
+      if (partly) box.append(el('p', { className: 'hint', textContent: 'Still checked where a "pairs" rule says so.' }));
+      return box;
+    }),
+    ...skipped.map(([a, b]) => card('ignored', pairKey(a, b), `${a} and ${b}`, el('span'), el('p', { className: 'hint', textContent: 'Not listed under "pairs", and "default" is "none".' }))),
+  ];
+  replaceCards($('ignored'), cards);
+  if (!cards.length) $('ignored').append(el('p', { className: 'muted', textContent: 'None: every pair of shapes on different stages is checked.' }));
+}
 
 function buildShapes() {
   const owners = [...planner.bodies().map((name, i): [number, string] => [i, name]), [WORLD, 'world (obstacle)'] as [number, string]];
@@ -573,30 +690,43 @@ async function addFiles(files: File[]) {
       problems.push(`${f.name}: ${e instanceof Error ? e.message : e}`);
     }
   }
-  if (configs.length) loadConfig(await configs[0].text());
+  if (configs.length) {
+    const text = await configs[0].text();
+    if (!mayDiscard()) return;
+    loadConfig(text);
+    robot = null; // browsers do not say where an opened file is
+    saved = source;
+    exampleSelect.value = '';
+    showSave(`${configs[0].name} was opened from this computer, so changes are not saved automatically. Use Download to keep them.`);
+  }
   else placeParts();
   if (problems.length) throw new Error(problems.join('. '));
 }
 
-async function openExample(path: string) {
+async function openRobot(next: Robot) {
+  const text = await next.load();
   selected = null;
   parts = [];
   joints = [];
-  loadConfig(await examples[path]());
-  const folder = path.replace('/examples/', '/examples/cad/').replace(/\.json$/, '/');
-  const files = await Promise.all(
-    Object.entries(exampleCad)
-      .filter(([p]) => p.startsWith(folder))
-      .map(async ([p, url]) => new File([await (await fetch(await url())).arrayBuffer()], p.slice(folder.length))),
-  );
-  if (files.length) await addFiles(files);
+  robot = next;
+  saved = text; // first, so that a file with a mistake in it is never written over
+  source = text;
+  broken = true;
+  $<HTMLTextAreaElement>('config').value = text;
+  showSave(next.save ? `Changes save to ${folder}/${next.name}` : 'Changes are not saved. Use Download to keep them.');
+  loadConfig(text);
+  const files = await next.cad();
+  if (files.length && robot === next) await addFiles(files);
 }
 
 const exampleSelect = $<HTMLSelectElement>('example');
 exampleSelect.append(
-  ...Object.keys(examples).map((p) => el('option', { value: p, textContent: p.split('/').pop()!.replace('.json', '').replaceAll('_', ' ') })),
+  ...robots.map((r) => el('option', { value: r.name, textContent: r.name.replace('.json', '').replaceAll('_', ' ') })),
 );
-exampleSelect.onchange = guard(() => openExample(exampleSelect.value));
+exampleSelect.onchange = guard(async () => {
+  if (mayDiscard()) await openRobot(robots.find((r) => r.name === exampleSelect.value)!);
+  else exampleSelect.value = robot?.name ?? '';
+});
 
 $('open').onclick = () => $('files').click();
 $<HTMLInputElement>('files').onchange = guard(async () => {
@@ -643,13 +773,19 @@ $('show-shapes').onchange = () => {
   view.setShowShapes($<HTMLInputElement>('show-shapes').checked);
   refresh();
 };
-$('apply').onclick = guard(() => loadConfig($<HTMLTextAreaElement>('config').value));
+$('apply').onclick = guard(() => {
+  // A text box always uses plain line feeds; keep the file's own.
+  const text = $<HTMLTextAreaElement>('config').value;
+  loadConfig(source.includes('\r\n') ? text.replaceAll('\n', '\r\n') : text);
+  void save();
+});
 $('download').onclick = () => {
-  const url = URL.createObjectURL(new Blob([$<HTMLTextAreaElement>('config').value], { type: 'application/json' }));
-  el('a', { href: url, download: `${(config.name ?? 'robot').replace(/[^\w-]+/g, '_')}.json` }).click();
+  const url = URL.createObjectURL(new Blob([source], { type: 'application/json' }));
+  el('a', { href: url, download: `${robot?.name ?? `${(config.name ?? 'robot').replace(/[^\w-]+/g, '_')}.json`}` }).click();
   URL.revokeObjectURL(url);
 };
 
 requestAnimationFrame(animate);
-await guard(() => openExample(exampleSelect.value))();
+if (robots.length) await guard(() => openRobot(robots[0]))();
+else showError(`There are no robot configurations in ${folder}.`);
 document.body.dataset.ready = 'true';

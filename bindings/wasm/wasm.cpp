@@ -87,6 +87,13 @@ class WasmPlanner {
     return toArray(m.data(), m.size());
   }
 
+  /// Every pair of shapes that is checked, as "body/shape and body/shape".
+  val checkedPairs() const {
+    val out = val::array();
+    for (int i = 0; i < static_cast<int>(model().pairs.size()); ++i) out.call<void>("push", model().pairName(i));
+    return out;
+  }
+
   /// Pairs closer than their margin.
   val contacts(val q) const {
     val out = val::array();
@@ -177,6 +184,7 @@ EMSCRIPTEN_BINDINGS(trajopt) {
       .function("bodies", &WasmPlanner::bodies)
       .function("shapes", &WasmPlanner::shapes)
       .function("poses", &WasmPlanner::poses)
+      .function("checkedPairs", &WasmPlanner::checkedPairs)
       .function("contacts", &WasmPlanner::contacts)
       .function("plan", &WasmPlanner::plan);
   emscripten::function("load", &load);

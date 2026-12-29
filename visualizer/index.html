@@ -14,6 +14,7 @@
         <button id="open">Open files…</button>
         <input id="files" type="file" multiple hidden accept=".json,.stl,.obj,.glb,.gltf,.step,.stp" />
       </header>
+      <p id="save" role="status"></p>
       <p id="error" role="alert" hidden></p>
 
       <section>
@@ -46,6 +47,8 @@
       <section>
         <h2>Collisions</h2>
         <div id="contacts"></div>
+        <h3>Ignored pairs</h3>
+        <div id="ignored"></div>
       </section>
 
       <section>

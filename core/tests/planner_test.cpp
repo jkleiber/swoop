@@ -114,6 +114,7 @@ TEST(Planner, GoesAroundAnObstacle) {
   // Planar two-link arm with a post on the direct path.
   const Config c = parseConfig(R"({"gravity":[0,0,0],
     "obstacles":[{"name":"post","type":"capsule","from":[0.8,0,-1],"to":[0.8,0,1],"radius":0.05}],
+    "collision":{"ignore":[["a","b"]]},
     "stages":[
      {"name":"a","type":"rotational","axis":[0,0,1],"limits":{"position":[-3,3],"velocity":3,"acceleration":15},
       "collision":[{"name":"l","type":"capsule","from":[0,0,0],"to":[0.5,0,0],"radius":0.03}]},
@@ -135,7 +136,14 @@ TEST(Planner, RandomMovesAreSafe) {
     int solved = 0;
     constexpr int kCount = 100;
     for (int i = 0; i < kCount; ++i) {
-      const VecX a = freeConfig(c.model, rng), b = freeConfig(c.model, rng);
+      // The elevator arm cannot swing past its own top bar without folding the
+      // gripper into the arm, so only moves on the front side are always possible.
+      auto pick = [&] {
+        VecX q = freeConfig(c.model, rng);
+        while (c.model.numDofs() == 3 && q[1] > 1.4) q = freeConfig(c.model, rng);
+        return q;
+      };
+      const VecX a = pick(), b = pick();
       const PlanResult r = p.plan({.start_position = a, .goal_position = b});
       if (!r.ok()) continue;
       ++solved;
@@ -213,4 +221,16 @@ TEST(Planner, FailuresNameTheRealCause) {
       "collision":[{"name":"l","type":"capsule","from":[0,0,0],"to":[0.5,0,0],"radius":0.03}]}]})");
   expect(message(post, {.start_position = vec({-1}), .goal_position = vec({1})}),
          {"no collision-free path", "world/post and a/l"});
+}
+
+TEST(Planner, JoinedStagesCannotFoldIntoEachOther) {
+  const Config c = parseConfig(R"({"gravity":[0,0,0],"stages":[
+     {"name":"a","type":"rotational","axis":[0,0,1],"limits":{"position":[-3,3],"velocity":3,"acceleration":15},
+      "collision":[{"name":"l","type":"capsule","from":[0,0,0],"to":[0.4,0,0],"radius":0.03}]},
+     {"name":"b","type":"rotational","axis":[0,0,1],"origin":{"xyz":[0.5,0,0]},
+      "limits":{"position":[-3.1,3.1],"velocity":3,"acceleration":15},
+      "collision":[{"name":"l","type":"capsule","from":[0.1,0,0],"to":[0.5,0,0],"radius":0.03}]}]})");
+  const PlanResult r = Planner(c.model).plan({.start_position = vec({0, 0}), .goal_position = vec({0, 3.1})});
+  EXPECT_EQ(r.status, PlanStatus::GoalInCollision);
+  EXPECT_NE(r.message.find("a/l and b/l"), std::string::npos) << r.message;
 }

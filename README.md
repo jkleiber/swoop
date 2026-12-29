@@ -92,8 +92,20 @@ separate solid you click, such as one tube of a frame; "Add blank box" gives you
 configuration: select one to rename, resize or move it, or to attach it to another stage. Ignore and
 margin rules follow a renamed or moved shape, and are dropped when nothing they name is left.
 
-Assignments, ignored collision pairs and fitted collision boxes are written into the configuration;
-download it to keep them.
+"Ignored pairs" lists the shapes that are never checked against each other, each with a button to
+check them again.
+
+Changes are saved as you make them, to the robot's own file in `examples/`, keeping its comments and
+layout so that version control shows only what changed. To work on robots kept elsewhere, name their
+folder; CAD for `arm.json` goes in `cad/arm/` beside it:
+
+```sh
+TRAJOPT_ROBOTS=~/robot-code/arms npm run dev -- --host   # --host: reachable from other computers
+```
+
+With `--host`, anyone who can reach the server can also change those files. If a file changes on disk
+while it is open, the page asks before overwriting it. A configuration dropped onto the page has no
+file on the server, so it is not saved; use "Download". CAD dropped onto the page is not saved either.
 
 `npm run build && npm run test:setup && npm test` runs the browser test.
 

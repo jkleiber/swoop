@@ -56,6 +56,7 @@ export interface Planner {
   bodies(): string[];
   shapes(): CollisionShape[];
   poses(q: number[]): Float64Array;
+  checkedPairs(): string[]; // "body/shape and body/shape"
   contacts(q: number[]): Contact[];
   plan(request: PlanRequest, period: number): Plan;
   delete(): void;

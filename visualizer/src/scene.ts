@@ -207,39 +207,43 @@ export class RobotView {
     this.updateOpacity();
   }
 
-  /** Highlights a part, a collision shape, or nothing. */
-  select(target: CadPart | { body: number; name: string; obstacle: boolean } | null) {
+  /** Highlights a part, or any number of collision shapes. */
+  select(target: CadPart | { body: number; name: string; obstacle: boolean }[] | null) {
     for (const mesh of this.highlight) {
       mesh.removeFromParent();
       (mesh.material as THREE.Material).dispose(); // the geometry belongs to the target
     }
     this.highlight = [];
     if (!target) return;
-    const found: { root?: THREE.Object3D; body: number } | undefined =
-      'object' in target
-        ? this.placed.filter((p) => p.part === target).map((p) => ({ root: p.holder, body: p.body }))[0]
-        : this.shapes
-            .filter((s) => s.body === target.body && s.name === target.name && s.obstacle === target.obstacle)
-            .map((s) => ({ root: s.mesh, body: s.body }))[0];
-    if (!found?.root) return;
-    const body = this.bodies[found.body];
-    found.root.updateWorldMatrix(true, true);
+    if (Array.isArray(target)) {
+      for (const s of this.shapes)
+        if (target.some((t) => s.body === t.body && s.name === t.name && s.obstacle === t.obstacle)) this.addHighlight(s.mesh, s.body, false);
+    } else {
+      for (const p of this.placed) if (p.part === target) this.addHighlight(p.holder, p.body, true);
+    }
+  }
+
+  /** Shows faintly through whatever is in front; `solid` also covers what is visible. */
+  private addHighlight(root: THREE.Object3D, bodyIndex: number, solid: boolean) {
+    const body = this.bodies[bodyIndex];
+    const added: THREE.Mesh[] = [];
+    root.updateWorldMatrix(true, true);
     const toBody = body.matrixWorld.clone().invert();
-    found.root.traverse((o) => {
+    root.traverse((o) => {
       if (!(o instanceof THREE.Mesh)) return;
       const add = (material: THREE.Material, renderOrder: number) => {
         const mesh = new THREE.Mesh(o.geometry, material);
         mesh.matrixAutoUpdate = false;
         mesh.matrix.multiplyMatrices(toBody, o.matrixWorld);
         mesh.renderOrder = renderOrder;
-        this.highlight.push(mesh);
+        added.push(mesh);
       };
-      // Faint through whatever is in front; a part is also solid where visible.
-      if ('object' in target)
+      if (solid)
         add(new THREE.MeshStandardMaterial({ color: SELECTED, emissive: SELECTED, emissiveIntensity: 0.35, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 }), 0);
-      add(new THREE.MeshBasicMaterial({ color: SELECTED, transparent: true, opacity: 'object' in target ? 0.3 : 0.5, depthTest: false, depthWrite: false }), 1);
+      add(new THREE.MeshBasicMaterial({ color: SELECTED, transparent: true, opacity: solid ? 0.3 : 0.5, depthTest: false, depthWrite: false }), 1);
     });
-    body.add(...this.highlight);
+    if (added.length) body.add(...added);
+    this.highlight.push(...added);
   }
 
   /** The connected piece of CAD under the pointer. */

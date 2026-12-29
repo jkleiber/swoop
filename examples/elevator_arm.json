@@ -6,7 +6,8 @@
     "collision": [
       { "name": "chassis", "type": "box", "size": [0.70, 0.70, 0.12], "origin": { "xyz": [0, 0, 0.11] } },
       { "name": "left_upright", "type": "capsule", "from": [-0.20, 0.22, 0.15], "to": [-0.20, 0.22, 0.95], "radius": 0.025 },
-      { "name": "right_upright", "type": "capsule", "from": [-0.20, -0.22, 0.15], "to": [-0.20, -0.22, 0.95], "radius": 0.025 }
+      { "name": "right_upright", "type": "capsule", "from": [-0.20, -0.22, 0.15], "to": [-0.20, -0.22, 0.95], "radius": 0.025 },
+      { "name": "top_bar", "type": "box", "size": [0.025, 0.44, 0.025], "origin": { "xyz": [-0.2, 0, 0.945] } }
     ],
     "visual": [{ "mesh": "base.stl" }]
   },
@@ -75,7 +76,7 @@
   "collision": {
     "margin": 0.02,
     "default": "all",
-    "ignore": [["base", "elevator"], ["elevator/top_bar", "carriage/carriage"]],
+    "ignore": [["base", "elevator"], ["elevator/top_bar", "carriage/carriage"], ["base/top_bar", "carriage/carriage"]],
     "pairs": [
       { "a": "wrist/gripper", "b": "world/floor", "margin": 0.03 },
       { "a": "shoulder", "b": "wrist", "margin": 0.003 }  // close by design at the joint

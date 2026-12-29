@@ -44,7 +44,7 @@
       "type": "rotational",
       "axis": [0, -1, 0],
       "origin": { "xyz": [0.10, 0, 0] },
-      "limits": { "position": [-1.5, 4.5], "velocity": 6.0, "acceleration": 30.0 },
+      "limits": { "position": [-1.570796, 1.570796], "velocity": 6.0, "acceleration": 30.0 },
       "motor": { "type": "kraken_x60", "gear_ratio": 45, "efficiency": 0.9, "stator_current": 80, "supply_current": 40 },
       "mass": 2.5,
       "com": [0.25, 0, 0],

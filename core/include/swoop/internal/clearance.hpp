@@ -1,10 +1,10 @@
 #pragma once
 #include <vector>
 
-#include "problem.hpp"
-#include "trajopt/planner.hpp"
+#include "swoop/internal/problem.hpp"
+#include "swoop/planner.hpp"
 
-namespace trajopt {
+namespace swoop {
 
 // Collision checks of a whole motion. floors[i] is the distance pair i must keep.
 struct ClearanceResult {
@@ -31,4 +31,4 @@ ClearanceResult checkBraking(const RobotModel& model, const std::vector<double>&
 // Copies the result into v, with a message if v has none yet.
 void recordClearance(const RobotModel& model, const ClearanceResult& c, Validation& v);
 
-}  // namespace trajopt
+}  // namespace swoop

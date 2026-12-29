@@ -1,14 +1,14 @@
 // Plans random collision-free moves and reports latency and success rate.
-//   trajopt_bench <config.json> [count] [max_time_seconds]
+//   swoop_bench <config.json> [count] [max_time_seconds]
 #include <algorithm>
 #include <cstdio>
 #include <cstdlib>
 #include <map>
 #include <random>
 
-#include "trajopt/config.hpp"
+#include "swoop/config.hpp"
 
-using namespace trajopt;
+using namespace swoop;
 
 int main(int argc, char** argv) {
   if (argc < 2) {

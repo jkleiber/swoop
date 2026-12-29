@@ -1,9 +1,9 @@
 #pragma once
 #include <string>
 
-#include "trajopt/model.hpp"
+#include "swoop/model.hpp"
 
-namespace trajopt {
+namespace swoop {
 
 struct State {
   VecX position, velocity, acceleration;
@@ -114,4 +114,4 @@ class Planner {
   PlannerOptions options_;
 };
 
-}  // namespace trajopt
+}  // namespace swoop

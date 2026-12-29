@@ -1,5 +1,5 @@
 // Vite plugin that serves the robot configurations in one folder, with their
-// CAD, and saves edits back to them. Set TRAJOPT_ROBOTS to use another folder;
+// CAD, and saves edits back to them. Set SWOOP_ROBOTS to use another folder;
 // the CAD for arm.json is in cad/arm/.
 import { readdir, readFile, writeFile } from 'node:fs/promises';
 import { basename, resolve } from 'node:path';
@@ -8,7 +8,7 @@ import { parse } from 'jsonc-parser';
 
 const MAX_SIZE = 4 << 20;
 
-export function robots(dir = process.env.TRAJOPT_ROBOTS ?? fileURLToPath(new URL('../examples', import.meta.url))) {
+export function robots(dir = process.env.SWOOP_ROBOTS ?? fileURLToPath(new URL('../examples', import.meta.url))) {
   dir = resolve(dir);
 
   // The robots in the folder, with the names of their CAD files.
@@ -106,5 +106,5 @@ export function robots(dir = process.env.TRAJOPT_ROBOTS ?? fileURLToPath(new URL
       });
     });
   };
-  return { name: 'trajopt-robots', configureServer: install, configurePreviewServer: install };
+  return { name: 'swoop-robots', configureServer: install, configurePreviewServer: install };
 }

@@ -1,10 +1,10 @@
-#include "trajopt/model.hpp"
+#include "swoop/model.hpp"
 
 #include <algorithm>
 #include <cmath>
 #include <stdexcept>
 
-namespace trajopt {
+namespace swoop {
 
 Mat3 rpyToMatrix(const Vec3& rpy) {
   return (Eigen::AngleAxisd(rpy.z(), Vec3::UnitZ()) * Eigen::AngleAxisd(rpy.y(), Vec3::UnitY()) *
@@ -283,4 +283,4 @@ std::vector<RobotModel::Contact> RobotModel::contacts(const VecX& q,
   return out;
 }
 
-}  // namespace trajopt
+}  // namespace swoop

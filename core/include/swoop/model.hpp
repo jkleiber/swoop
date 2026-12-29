@@ -8,7 +8,7 @@
 #include <string>
 #include <vector>
 
-namespace trajopt {
+namespace swoop {
 
 using Vec3 = Eigen::Vector3d;
 using Mat3 = Eigen::Matrix3d;
@@ -173,4 +173,4 @@ class RobotModel {
   std::vector<VecX> pair_rates_;
 };
 
-}  // namespace trajopt
+}  // namespace swoop

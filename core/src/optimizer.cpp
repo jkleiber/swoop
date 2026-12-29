@@ -1,13 +1,13 @@
-#include "optimizer.hpp"
+#include "swoop/internal/optimizer.hpp"
 
 #include <algorithm>
 #include <cmath>
 
-#include "banded.hpp"
-#include "clearance.hpp"
-#include "limits.hpp"
+#include "swoop/internal/banded.hpp"
+#include "swoop/internal/clearance.hpp"
+#include "swoop/internal/limits.hpp"
 
-namespace trajopt {
+namespace swoop {
 namespace {
 
 // Augmented-Lagrangian Gauss-Newton over the free control points and u = log(h).
@@ -481,4 +481,4 @@ int optimize(const RobotModel& model, const PlannerOptions& options, const Bound
   return optimizer.iterations;
 }
 
-}  // namespace trajopt
+}  // namespace swoop

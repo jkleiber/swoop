@@ -1,4 +1,4 @@
-package io.github.jkleiber.trajopt;
+package io.github.jkleiber.swoop;
 
 import java.io.IOException;
 import java.io.InputStream;
@@ -66,32 +66,32 @@ final class Native {
       double accelerationScale);
 
   /**
-   * Loads the library named by -Dtrajopt.library, else the one bundled in the jar for this
+   * Loads the library named by -Dswoop.library, else the one bundled in the jar for this
    * platform, else one on java.library.path.
    */
   private static void load() {
-    String explicit = System.getProperty("trajopt.library");
+    String explicit = System.getProperty("swoop.library");
     if (explicit != null) {
       System.load(Path.of(explicit).toAbsolutePath().toString());
       return;
     }
 
-    String file = System.mapLibraryName("trajopt_jni");
+    String file = System.mapLibraryName("swoop_jni");
     String resource = "/native/" + platform() + "/" + file;
     try (InputStream in = Native.class.getResourceAsStream(resource)) {
       // Not in the jar: try the system's library path.
       if (in == null) {
         try {
-          System.loadLibrary("trajopt_jni");
+          System.loadLibrary("swoop_jni");
           return;
         } catch (UnsatisfiedLinkError e) {
           throw new UnsatisfiedLinkError(
-              "no trajopt native library for " + platform() + " in the jar or on java.library.path");
+              "no swoop native library for " + platform() + " in the jar or on java.library.path");
         }
       }
 
       // A library can only be loaded from a real file, so copy it out.
-      Path dir = Files.createTempDirectory("trajopt");
+      Path dir = Files.createTempDirectory("swoop");
       Path target = dir.resolve(file);
       target.toFile().deleteOnExit();
       dir.toFile().deleteOnExit();

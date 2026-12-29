@@ -1,4 +1,4 @@
-package io.github.jkleiber.trajopt;
+package io.github.jkleiber.swoop;
 
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
@@ -27,7 +27,7 @@ public final class TrajectoryPlanner implements AutoCloseable {
   private final ExecutorService executor =
       Executors.newSingleThreadExecutor(
           r -> {
-            Thread t = new Thread(r, "trajopt-planner");
+            Thread t = new Thread(r, "swoop-planner");
             t.setDaemon(true);
             return t;
           });

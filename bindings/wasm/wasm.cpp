@@ -6,10 +6,10 @@
 #include <memory>
 #include <nlohmann/json.hpp>
 
-#include "trajopt/config.hpp"
+#include "swoop/config.hpp"
 
 using emscripten::val;
-using namespace trajopt;
+using namespace swoop;
 
 namespace {
 
@@ -217,7 +217,7 @@ val load(const std::string& json) {
 
 }  // namespace
 
-EMSCRIPTEN_BINDINGS(trajopt) {
+EMSCRIPTEN_BINDINGS(swoop) {
   emscripten::class_<WasmPlanner>("Planner")
       .smart_ptr<std::shared_ptr<WasmPlanner>>("PlannerPtr")
       .function("joints", &WasmPlanner::joints)

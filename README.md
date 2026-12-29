@@ -1,4 +1,4 @@
-# trajectory-optimizer
+# Swoop
 
 Fast, collision-free, near-minimum-time motions for robot arms made of linear and rotational
 joints. Describe the arm once in JSON, then use it from C++, Java or the browser.
@@ -19,16 +19,16 @@ Needs CMake 3.22+ and a C++20 compiler. Eigen, nlohmann/json and GoogleTest are 
 ```sh
 cmake -S . -B build && cmake --build build --parallel
 ctest --test-dir build --parallel 8            # uses the robots in core/tests/robots, not examples/
-./build/trajopt_bench examples/elevator_arm.json
+./build/swoop_bench examples/elevator_arm.json
 ```
 
 ```cpp
-#include "trajopt/config.hpp"
+#include "swoop/config.hpp"
 
-trajopt::Config config = trajopt::loadConfigFile("arm.json");
-trajopt::Planner planner(config.model, config.options);
-trajopt::PlanResult result = planner.plan({.start_position = q0, .goal_position = q1});
-if (result.ok()) trajopt::State s = result.trajectory.sample(0.1);  // position, velocity, acceleration
+swoop::Config config = swoop::loadConfigFile("arm.json");
+swoop::Planner planner(config.model, config.options);
+swoop::PlanResult result = planner.plan({.start_position = q0, .goal_position = q1});
+if (result.ok()) swoop::State s = result.trajectory.sample(0.1);  // position, velocity, acceleration
 ```
 
 To replan while moving, pass the position, velocity and acceleration sampled from the current
@@ -41,7 +41,7 @@ its range.
 ```sh
 cd java
 ./gradlew build                 # includes the native library for this machine
-./gradlew publishToMavenLocal   # io.github.jkleiber:trajopt-java:0.1.0
+./gradlew publishToMavenLocal   # io.github.jkleiber:swoop-java:0.1.0
 ```
 
 `JAVA_HOME` must be a JDK 17 or newer.
@@ -53,7 +53,7 @@ it warns if not. Either of these will do:
   [releases](https://github.com/wpilibsuite/opensdk/releases) are named `arm64-systemcore-2027-<host>`.
 - On Debian or Ubuntu, `sudo apt install g++-aarch64-linux-gnu`.
 
-On Windows, build the library on an ARM64 Linux machine and copy its `libtrajopt_jni.so` into
+On Windows, build the library on an ARM64 Linux machine and copy its `libswoop_jni.so` into
 `java/native/linux-arm64/`.
 
 ```java
@@ -112,7 +112,7 @@ layout so that version control shows only what changed. To work on robots kept e
 folder; CAD for `arm.json` goes in `cad/arm/` beside it:
 
 ```sh
-TRAJOPT_ROBOTS=~/robot-code/arms npm run dev -- --host   # --host: reachable from other computers
+SWOOP_ROBOTS=~/robot-code/arms npm run dev -- --host   # --host: reachable from other computers
 ```
 
 With `--host`, anyone who can reach the server can also change those files. If a file changes on disk

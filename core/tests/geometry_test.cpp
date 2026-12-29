@@ -2,9 +2,9 @@
 
 #include <random>
 
-#include "trajopt/model.hpp"
+#include "swoop/model.hpp"
 
-using namespace trajopt;
+using namespace swoop;
 
 namespace {
 

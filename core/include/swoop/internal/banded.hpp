@@ -5,7 +5,7 @@
 #include <cmath>
 #include <vector>
 
-namespace trajopt {
+namespace swoop {
 
 class ArrowSystem {
  public:
@@ -119,4 +119,4 @@ class ArrowSystem {
   std::vector<double> l_, y_, z_;
 };
 
-}  // namespace trajopt
+}  // namespace swoop

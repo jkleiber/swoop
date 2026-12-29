@@ -2,9 +2,9 @@
 #include <string>
 #include <vector>
 
-#include "problem.hpp"
+#include "swoop/internal/problem.hpp"
 
-namespace trajopt {
+namespace swoop {
 
 // A ratio as a whole percentage, such as "120%".
 std::string percent(double ratio);
@@ -16,4 +16,4 @@ std::string percent(double ratio);
 std::string diagnose(const RobotModel& model, const std::vector<Limits>& limits,
                      const std::vector<double>& floors, const Boundary& bc);
 
-}  // namespace trajopt
+}  // namespace swoop

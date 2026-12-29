@@ -14,12 +14,12 @@ const chrome = process.env.CHROME ?? globSync('../.tools/browser/chrome-headless
 assert(chrome, 'No browser: run "npm run test:setup" or set CHROME');
 
 // Edits are saved to disk, so work on a copy of the examples.
-const folder = mkdtempSync(`${tmpdir()}/trajopt-`);
+const folder = mkdtempSync(`${tmpdir()}/swoop-`);
 // The configurations are the tests' own, as the examples are there to be edited.
 const robots = new URL('../../core/tests/robots/', import.meta.url);
 cpSync(robots, folder, { recursive: true });
 cpSync(new URL('../../examples/cad', import.meta.url), `${folder}/cad`, { recursive: true });
-process.env.TRAJOPT_ROBOTS = folder;
+process.env.SWOOP_ROBOTS = folder;
 
 const server = await preview({ root, preview: { port: 0, host: '127.0.0.1' }, logLevel: 'error' });
 const browser = await puppeteer.launch({

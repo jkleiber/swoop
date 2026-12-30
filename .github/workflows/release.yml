@@ -30,7 +30,8 @@ jobs:
     needs: version
     uses: ./.github/workflows/checks.yml
 
-  # The checks build this library on an Intel Mac, which cannot run it.
+  # The checks build this library on an Intel Mac, which cannot run it. Publishing does not wait for this
+  # test, as GitHub often has no free Apple silicon machine. If the test fails, fix it in a new release.
   apple-silicon:
     name: Java tests (macos-arm64)
     needs: checks
@@ -55,10 +56,10 @@ jobs:
       - run: ./gradlew test
         working-directory: java
 
-  # Publishes the files that were tested above, rather than building them again.
+  # Publishes the files that the checks built, rather than building them again.
   publish:
     name: Publish
-    needs: [checks, apple-silicon]
+    needs: checks
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:

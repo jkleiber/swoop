@@ -90,15 +90,9 @@ jobs:
           - platform: macos-x86_64
             runner: macos-15-intel
             java: 17
-          - platform: macos-arm64
-            runner: macos-26
-            retry-runner: macos-15
-            java: 17
-            compiler: arm64-apple-darwin
-            sha256: ab97924c35d9df4be1d6a88e735b2d9ec63469d5b2d06122702d67684577edcf
-    # GitHub sometimes has no free macos-26 machine and cancels the job after 15 minutes. A job cannot ask
-    # for one of several kinds of machine, so re-running it switches to the other kind.
-    runs-on: ${{ github.run_attempt > 1 && matrix.retry-runner || matrix.runner }}
+            compiler: x86_64-apple-darwin
+            sha256: b411090bb560ad02c43ed2c0e4964b7fa64ac642c295eac5bdf621b3514d7319
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 20
     env:
       MACOSX_DEPLOYMENT_TARGET: '13.3' # else the library needs the runner's own macOS version
@@ -136,6 +130,22 @@ jobs:
         with:
           name: native-${{ matrix.platform }}
           path: java/build/native/native/${{ matrix.platform }}/
+          if-no-files-found: error
+
+      # GitHub often has no free Apple silicon machine, so the Intel one builds that library too.
+      # release.yml tests it on Apple silicon before publishing it.
+      - name: Build the library for Apple silicon
+        if: ${{ matrix.platform == 'macos-x86_64' }}
+        run: |
+          cmake -S .. -B ../build-jni-macos-arm64 -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_ARCHITECTURES=arm64 \
+            -DSWOOP_BUILD_TESTS=OFF -DSWOOP_BUILD_JNI=ON
+          cmake --build ../build-jni-macos-arm64 --parallel --target swoop_jni
+          [ "$(lipo -archs ../build-jni-macos-arm64/bindings/jni/libswoop_jni.dylib)" = arm64 ]
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ matrix.platform == 'macos-x86_64' }}
+        with:
+          name: native-macos-arm64
+          path: build-jni-macos-arm64/bindings/jni/libswoop_jni.dylib
           if-no-files-found: error
 
   jar:

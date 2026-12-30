@@ -74,12 +74,12 @@ first.
 ```sh
 cd java
 ./gradlew build                 # includes the native library for this machine
-./gradlew publishToMavenLocal   # io.github.jkleiber:swoop-java:0.1.0
+./gradlew publishToMavenLocal   # io.github.jkleiber:swoop-java:0.1.1
 ```
 
 [Releases](https://github.com/jkleiber/swoop/releases) have a jar for Linux, Windows and macOS, on x86-64 and ARM64
 (Windows: x86-64 only). To publish one, set the version in `java/build.gradle` and `CMakeLists.txt`, then push a
-matching tag such as `v0.1.0`.
+matching tag such as `v0.1.1`.
 
 To build it yourself, `JAVA_HOME` must be a JDK, version 17 or newer; the one in WPILib will do. The build also needs
 CMake and a C++ compiler, as above.

@@ -13,7 +13,7 @@ Work through it in order. Each step ends with what you should see. Stop at the f
 | WPILib | 2027.1-1.0-beta or later 2027.1 | Its Java is version 25. Alpha releases use other names for some methods |
 | Systemcore image | 2027.1.x | Has to match WPILib's 2027.1 |
 | FIRST Driver Station | 2027.1.0-beta or later | The NI Driver Station does not work |
-| Swoop jar | 0.1.0 | See the next section |
+| Swoop jar | 0.1.1 | See the next section |
 
 Windows, macOS and Linux all work for development.
 
@@ -22,13 +22,13 @@ Windows, macOS and Linux all work for development.
 The jar holds the Java classes and a native library for each platform. The robot needs `linux-arm64`, and simulation
 needs the one for your computer. Use either:
 
-- **A release**, from [Releases](https://github.com/jkleiber/swoop/releases) once there is one. It covers Linux and macOS
+- **A release**, from [Releases](https://github.com/jkleiber/swoop/releases). It covers Linux and macOS
   on x86-64 and ARM64, and Windows on x86-64. A Windows computer with an ARM processor has to build its own.
 - **Your own build**, from a clone of Swoop. Follow
   [For the FRC Systemcore](../README.md#for-the-frc-systemcore) in the README, then run `./gradlew build` in `java/`. The
-  jar is `java/build/libs/swoop-java-0.1.0.jar`. It covers the robot and your kind of computer only.
+  jar is `java/build/libs/swoop-java-0.1.1.jar`. It covers the robot and your kind of computer only.
 
-**Check:** `jar tf swoop-java-0.1.0.jar` lists `native/linux-arm64/libswoop_jni.so` and a library for your computer. If
+**Check:** `jar tf swoop-java-0.1.1.jar` lists `native/linux-arm64/libswoop_jni.so` and a library for your computer. If
 the first is missing, simulation still works but the robot program will not start.
 
 ## 2. Add it to the robot project
@@ -38,7 +38,7 @@ the first is missing, simulation still works but the robot program will not star
 
    ```groovy
    implementation wpi.java.vendor.java()
-   implementation files('libs/swoop-java-0.1.0.jar')   // new
+   implementation files('libs/swoop-java-0.1.1.jar')   // new
    ```
 
 3. Copy `examples/elevator_arm.json` from Swoop to `src/main/deploy/swoop/elevator_arm.json`.

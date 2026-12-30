@@ -133,7 +133,7 @@ jobs:
           if-no-files-found: error
 
       # GitHub often has no free Apple silicon machine, so the Intel one builds that library too.
-      # release.yml tests it on Apple silicon before publishing it.
+      # release.yml tests it on Apple silicon.
       - name: Build the library for Apple silicon
         if: ${{ matrix.platform == 'macos-x86_64' }}
         run: |

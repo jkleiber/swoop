@@ -1,4 +1,4 @@
-# Publishes a release for a version tag: git tag v0.1.0 && git push origin v0.1.0
+# Publishes a release for a version tag: git tag v0.1.1 && git push origin v0.1.1
 name: Release
 
 on:
@@ -30,10 +30,35 @@ jobs:
     needs: version
     uses: ./.github/workflows/checks.yml
 
-  # Publishes the files that the checks built and tested, rather than building them again.
+  # The checks build this library on an Intel Mac, which cannot run it.
+  apple-silicon:
+    name: Java tests (macos-arm64)
+    needs: checks
+    # GitHub sometimes has no free macos-26 machine and cancels the job after 15 minutes. A job cannot ask
+    # for one of several kinds of machine, so re-running it switches to the other kind.
+    runs-on: ${{ github.run_attempt > 1 && 'macos-15' || 'macos-26' }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: 17
+          cache: gradle
+      # Gradle uses a library in this folder instead of building its own.
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: native-macos-arm64
+          path: java/native/macos-arm64
+      - run: ./gradlew test
+        working-directory: java
+
+  # Publishes the files that were tested above, rather than building them again.
   publish:
     name: Publish
-    needs: checks
+    needs: [checks, apple-silicon]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:

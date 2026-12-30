@@ -31,7 +31,7 @@ jobs:
     uses: ./.github/workflows/checks.yml
 
   # The checks build this library on an Intel Mac, which cannot run it. Publishing does not wait for this
-  # test, as GitHub often has no free Apple silicon machine. If the test fails, fix it in a new release.
+  # test, as GitHub often has no free Apple silicon machine. The release page shows the result.
   apple-silicon:
     name: Java tests (macos-arm64)
     needs: checks
@@ -80,6 +80,34 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
+          STATUS: "**Apple silicon test:** ⏳ not finished yet"
         run: >
           gh release create "$GITHUB_REF_NAME" files/java-package/*.jar swoop-native-*.zip
-          --verify-tag --title "Swoop $GITHUB_REF_NAME" --generate-notes
+          --verify-tag --title "Swoop $GITHUB_REF_NAME" --generate-notes --notes "$STATUS"
+
+  # Replaces the status that the release was published with. Re-running the test updates it again.
+  apple-silicon-status:
+    name: Show the Apple silicon result on the release page
+    needs: [publish, apple-silicon]
+    if: always() && needs.publish.result == 'success' # also after a failed test
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - name: Update the release notes
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RESULT: ${{ needs.apple-silicon.result }}
+          RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          case "$RESULT" in
+            success) status="✅ passed" ;;
+            failure) status="❌ **failed, do not use this release on an Apple silicon Mac**" ;;
+            *) status="⚠️ not run, as GitHub had no free machine or the test was stopped" ;;
+          esac
+          gh release view "$GITHUB_REF_NAME" --json body --jq .body > notes.md
+          sed -i "s|^\*\*Apple silicon test:\*\*.*|**Apple silicon test:** $status ([details]($RUN))|" notes.md
+          grep '^\*\*Apple silicon test:' notes.md # fails if the line is gone
+          gh release edit "$GITHUB_REF_NAME" --notes-file notes.md

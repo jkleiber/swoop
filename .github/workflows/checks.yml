@@ -92,10 +92,13 @@ jobs:
             java: 17
           - platform: macos-arm64
             runner: macos-26
+            retry-runner: macos-15
             java: 17
             compiler: arm64-apple-darwin
             sha256: ab97924c35d9df4be1d6a88e735b2d9ec63469d5b2d06122702d67684577edcf
-    runs-on: ${{ matrix.runner }}
+    # GitHub sometimes has no free macos-26 machine and cancels the job after 15 minutes. A job cannot ask
+    # for one of several kinds of machine, so re-running it switches to the other kind.
+    runs-on: ${{ github.run_attempt > 1 && matrix.retry-runner || matrix.runner }}
     timeout-minutes: 20
     env:
       MACOSX_DEPLOYMENT_TARGET: '13.3' # else the library needs the runner's own macOS version
@@ -168,6 +171,12 @@ jobs:
           for library in linux-x86_64/libswoop_jni.so linux-arm64/libswoop_jni.so windows-x86_64/swoop_jni.dll \
               macos-x86_64/libswoop_jni.dylib macos-arm64/libswoop_jni.dylib; do
             unzip -l build/libs/swoop-java-*[0-9].jar "native/$library"
+          done
+      - name: Every jar has the licenses
+        run: |
+          for jar in build/libs/*.jar; do
+            unzip -l "$jar" META-INF/licenses/swoop/LICENSE
+            unzip -l "$jar" META-INF/licenses/swoop/planner.txt
           done
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

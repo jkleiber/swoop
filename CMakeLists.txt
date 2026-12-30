@@ -25,11 +25,13 @@ endif()
 # Header-only dependencies are pinned and fetched so every target (desktop,
 # WebAssembly, embedded cross builds) compiles exactly the same code.
 include(FetchContent)
+set(_eigen_url https://gitlab.com/libeigen/eigen/-/archive/3.4.0/eigen-3.4.0.tar.gz)
+set(_json_url https://github.com/nlohmann/json/releases/download/v3.12.0/json.tar.xz)
 FetchContent_Declare(eigen
-  URL https://gitlab.com/libeigen/eigen/-/archive/3.4.0/eigen-3.4.0.tar.gz
+  URL ${_eigen_url}
   SOURCE_SUBDIR do-not-configure)
 FetchContent_Declare(json
-  URL https://github.com/nlohmann/json/releases/download/v3.12.0/json.tar.xz
+  URL ${_json_url}
   SOURCE_SUBDIR do-not-configure)
 FetchContent_MakeAvailable(eigen json)
 
@@ -66,6 +68,15 @@ endif()
 
 if(SWOOP_BUILD_TESTS AND NOT EMSCRIPTEN)
   enable_testing()
+
+  # Everything that contains these libraries is published with their licenses and the address of their source.
+  file(READ licenses/planner.txt _notices)
+  foreach(_library eigen json)
+    string(FIND "${_notices}" "Source code: ${_${_library}_url}\n" _found)
+    if(_found EQUAL -1)
+      message(FATAL_ERROR "Update licenses/planner.txt for ${_${_library}_url}")
+    endif()
+  endforeach()
   FetchContent_Declare(googletest
     URL https://github.com/google/googletest/archive/refs/tags/v1.17.0.tar.gz)
   set(INSTALL_GTEST OFF CACHE BOOL "" FORCE)

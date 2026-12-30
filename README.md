@@ -183,8 +183,15 @@ Limitations:
 
 ## Third-party software
 
-STEP import uses [occt-import-js](https://github.com/kovacsv/occt-import-js) (LGPL-2.1), loaded as a
-separate file by the visualizer only.
+Swoop is published together with the licenses of the libraries it contains:
+
+- **Planner**: Eigen (MPL-2.0) and JSON for Modern C++ (MIT). The Java package has their licenses in
+  `META-INF/licenses/swoop/`, and each native library's zip has them beside it.
+- **Visualizer**: also three.js and jsonc-parser (MIT), Emscripten's runtime (MIT), and occt-import-js for STEP
+  import (LGPL-2.1, loaded as a separate file). Its Licenses link shows them all.
+
+The texts are in [`licenses/`](licenses), and those of npm packages are added when the visualizer is built. After
+changing a library or its version, update them; the tests fail if a version there is out of date.
 
 ## License
 

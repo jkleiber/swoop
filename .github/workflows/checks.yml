@@ -92,10 +92,13 @@ jobs:
             java: 17
           - platform: macos-arm64
             runner: macos-26
+            retry-runner: macos-15
             java: 17
             compiler: arm64-apple-darwin
             sha256: ab97924c35d9df4be1d6a88e735b2d9ec63469d5b2d06122702d67684577edcf
-    runs-on: ${{ matrix.runner }}
+    # GitHub sometimes has no free macos-26 machine and cancels the job after 15 minutes. A job cannot ask
+    # for one of several kinds of machine, so re-running it switches to the other kind.
+    runs-on: ${{ github.run_attempt > 1 && matrix.retry-runner || matrix.runner }}
     timeout-minutes: 20
     env:
       MACOSX_DEPLOYMENT_TARGET: '13.3' # else the library needs the runner's own macOS version

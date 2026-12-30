@@ -93,10 +93,16 @@ final class Native {
       // A library can only be loaded from a real file, so copy it out.
       Path dir = Files.createTempDirectory("swoop");
       Path target = dir.resolve(file);
-      target.toFile().deleteOnExit();
-      dir.toFile().deleteOnExit();
-      Files.copy(library, target, StandardCopyOption.REPLACE_EXISTING);
-      System.load(target.toString());
+      try {
+        Files.copy(library, target, StandardCopyOption.REPLACE_EXISTING);
+        System.load(target.toString());
+      } finally {
+        // Linux and macOS keep a loaded library after its file is gone, so nothing is left behind
+        // even if the program is killed. Windows refuses to delete it, and leaves it in the
+        // temporary folder.
+        target.toFile().delete();
+        dir.toFile().delete();
+      }
     } catch (IOException error) {
       throw new IllegalStateException("could not extract " + resource, error);
     }

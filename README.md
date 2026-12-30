@@ -10,7 +10,7 @@ joints. Describe the arm once in JSON, then use it from C++, Java or the browser
 | `visualizer/` | Browser app running the same C++ core as WebAssembly, with CAD import |
 | `bindings/` | The JNI and WebAssembly glue |
 | `examples/` | Arm configurations; format in [docs/configuration.md](docs/configuration.md) |
-| `docs/` | [Architecture](docs/architecture.md) and [coding standards](docs/coding-standards.md) |
+| `docs/` | [Architecture](docs/architecture.md), [coding standards](docs/coding-standards.md) and [use on a Systemcore robot](docs/systemcore.md) |
 
 ## Core
 
@@ -81,17 +81,8 @@ cd java
 (Windows: x86-64 only). To publish one, set the version in `java/build.gradle` and `CMakeLists.txt`, then push a
 matching tag such as `v0.1.0`.
 
-To build it yourself, `JAVA_HOME` must be a JDK from 17 to 23. The build also needs CMake and a C++ compiler, as above.
-
-The jar you build also covers 64-bit ARM Linux, such as the FRC Systemcore, if the build finds a compiler for it.
-On Linux and macOS it warns if not. Either of these will do:
-
-- WPILib's Systemcore compiler, in `~/wpilib/<year>/systemcore` or on the `PATH`. Its
-  [releases](https://github.com/wpilibsuite/opensdk/releases) are named `arm64-systemcore-2027-<host>`.
-- On Debian or Ubuntu, `sudo apt install g++-aarch64-linux-gnu`.
-
-On Windows, build the library on an ARM64 Linux machine and copy its `libswoop_jni.so` into
-`java/native/linux-arm64/`.
+To build it yourself, `JAVA_HOME` must be a JDK, version 17 or newer; the one in WPILib will do. The build also needs
+CMake and a C++ compiler, as above.
 
 ```java
 var planner = new TrajectoryPlanner(ArmConfig.fromFile(Path.of("arm.json")));  // once, at startup
@@ -108,6 +99,20 @@ If the arm is already moving, start from `trajectory.sample(seconds)`, or from
 `ArmConfig.builder(...)` assembles a configuration in code, for changing stages, limits or collision
 rules at run time. Planning takes milliseconds or more, so keep it off the control loop with
 `planAsync`. Sampling is plain Java and cheap.
+
+### For the FRC Systemcore
+
+[Using Swoop on a Systemcore robot](docs/systemcore.md) covers adding the jar to a WPILib 2027 project and testing it.
+
+The jar you build works on the Systemcore if the build finds a compiler for 64-bit ARM Linux. It warns if not. WPILib's
+own compiler works on Windows, macOS and Linux, and the build looks for it in the WPILib 2027 folder and on the `PATH`.
+It is not part of Swoop. If WPILib is not installed, get `arm64-systemcore-2027-<your computer>` from its
+[releases](https://github.com/wpilibsuite/opensdk/releases) and add its `bin` folder to the `PATH`.
+
+- **Windows** also needs [Ninja](https://ninja-build.org), which is part of Visual Studio's "C++ CMake tools".
+- **Debian and Ubuntu** can use `sudo apt install g++-aarch64-linux-gnu` instead of WPILib's compiler.
+
+A library built elsewhere works too: copy its `libswoop_jni.so` into `java/native/linux-arm64/`.
 
 ## Visualizer
 

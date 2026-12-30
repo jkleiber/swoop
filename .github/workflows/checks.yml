@@ -169,6 +169,12 @@ jobs:
               macos-x86_64/libswoop_jni.dylib macos-arm64/libswoop_jni.dylib; do
             unzip -l build/libs/swoop-java-*[0-9].jar "native/$library"
           done
+      - name: Every jar has the licenses
+        run: |
+          for jar in build/libs/*.jar; do
+            unzip -l "$jar" META-INF/licenses/swoop/LICENSE
+            unzip -l "$jar" META-INF/licenses/swoop/planner.txt
+          done
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: java-package

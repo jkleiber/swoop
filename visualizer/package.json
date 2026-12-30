@@ -12,7 +12,7 @@
     "test:setup": "npx --yes @puppeteer/browsers install chrome-headless-shell@stable --path ../.tools/browser",
     "lint": "biome check",
     "lint:fix": "biome check --write --unsafe",
-    "test": "biome check && node --test test/patch.test.mjs test/smoke.mjs test/recovery.mjs"
+    "test": "biome check && node --test test/patch.test.mjs test/licenses.test.mjs test/smoke.mjs test/recovery.mjs"
   },
   "dependencies": {
     "jsonc-parser": "^3.3.1",

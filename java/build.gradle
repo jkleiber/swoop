@@ -142,6 +142,13 @@ processResources {
     dependsOn 'copyNative'
     from('native') { into 'native' }
 }
+// The jar contains the libraries that planner.txt lists, compiled into the native libraries.
+tasks.withType(Jar).configureEach {
+    metaInf {
+        from(new File(repo, 'LICENSE')) { into 'licenses/swoop' }
+        from(new File(repo, 'licenses/planner.txt')) { into 'licenses/swoop' }
+    }
+}
 sourcesJar { exclude 'native/**' }
 sourcesJar.dependsOn 'copyNative'
 

@@ -26,6 +26,8 @@ header, .section { padding: 14px 16px; border-bottom: 1px solid var(--line); }
 .section[open] > summary { margin-bottom: -4px; }
 .section > summary:hover { background: #ffffff08; }
 #contact-count { color: var(--bad); }
+footer { padding: 14px 16px; }
+footer a { color: var(--muted); }
 header, .row { display: flex; gap: 8px; align-items: center; }
 header select { flex: 1; min-width: 0; }
 h3 { margin: 14px 0 6px; font-size: 13px; font-weight: 600; }

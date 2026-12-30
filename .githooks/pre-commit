@@ -61,7 +61,7 @@ fi
 if is_staged '^java/'; then
   # Without a JDK of its own, use the newest one that came with WPILib.
   if [ -z "${JAVA_HOME:-}" ] && ! command -v java > /dev/null; then
-    for jdk in ~/wpilib/*/jdk; do
+    for jdk in ~/wpilib/*/jdk "${XDG_DATA_HOME:-$HOME/.local/share}"/wpilib/*/jdk; do
       [ -d "$jdk" ] && export JAVA_HOME=$jdk
     done
   fi

@@ -26,8 +26,8 @@ tasks.withType(JavaCompile).configureEach { options.encoding = 'UTF-8' }
 javadoc { options.encoding = 'UTF-8' }
 
 // The jar bundles one native library per platform under /native/<os>-<arch>.
-// This builds the one for the machine it runs on and, if an ARM64
-// cross-compiler is installed, linux-arm64. Libraries built elsewhere can be dropped
+// This builds the one for the machine it runs on and, if an ARM64 Linux compiler is
+// installed, linux-arm64 for the Systemcore. Libraries built elsewhere can be dropped
 // into java/native/<os>-<arch>/, and are then used instead of building that platform.
 def repo = projectDir.parentFile
 def nativeOut = layout.buildDirectory.dir('native')
@@ -47,24 +47,54 @@ def isPrebuilt = { platform -> file("native/${platform}").listFiles() as boolean
 
 // Platform -> extra CMake arguments.
 def platforms = [("${hostOs}-${hostArch}".toString()): []]
-if (hostOs != 'windows' && !platforms.containsKey('linux-arm64')) {
-    // WPILib's Systemcore compiler if there is one, else the distribution's.
-    def wpilib = new File(System.getProperty('user.home'), 'wpilib')
-            .with { it.listFiles()?.toList() ?: [] }
+if (!platforms.containsKey('linux-arm64') && !isPrebuilt('linux-arm64')) {
+    // Where WPILib may be installed, in the order to search. On Linux, WPILib 2027 moved from the home
+    // folder to the data folder.
+    def home = System.getProperty('user.home')
+    def dataHome = System.getenv('XDG_DATA_HOME') ?: "${home}/.local/share"
+    def installRoots = [new File(dataHome, 'wpilib'), new File(home, 'wpilib')]
+    if (hostOs == 'windows') {
+        installRoots = [new File(System.getenv('PUBLIC') ?: 'C:\\Users\\Public', 'wpilib')]
+    }
+    def wpilib = installRoots.collectMany { it.listFiles()?.toList() ?: [] }
             .sort { it.name }.reverse().collect { new File(it, 'systemcore/bin') }
 
-    // Search the PATH first, then the WPILib folders.
-    def dirs = System.getenv('PATH').split(File.pathSeparator).collect { new File(it) } + wpilib
-    def find = { pattern -> dirs.findResult { d -> d.listFiles()?.find { it.name ==~ pattern && it.canExecute() } } }
-    def compiler = find(/aarch64-systemcore\d+-linux-gnu-g\+\+/) ?: find(/aarch64-linux-gnu-g\+\+/)
+    // Search the PATH first, then the given folders.
+    def path = System.getenv('PATH').split(File.pathSeparator).collect { new File(it) }
+    def find = { pattern, folders ->
+        (path + folders).findResult { d -> d.listFiles()?.find { it.name ==~ pattern && it.canExecute() } }
+    }
 
-    if (compiler) {
-        platforms['linux-arm64'] = [
-            "-DCMAKE_TOOLCHAIN_FILE=${repo}/cmake/linux-arm64.toolchain.cmake",
-            "-DCMAKE_CXX_COMPILER=${compiler}",
-            "-DCMAKE_C_COMPILER=${compiler.path[0..-4]}gcc"]*.toString()
-    } else if (!isPrebuilt('linux-arm64')) {
-        logger.warn('Leaving out linux-arm64 (Systemcore): no ARM64 compiler found, see README.md.')
+    // WPILib's Systemcore compiler if there is one, else the distribution's.
+    def compiler = find(/aarch64-systemcore\d+-linux-gnu-g\+\+(\.exe)?/, wpilib) ?:
+            find(/aarch64-linux-gnu-g\+\+(\.exe)?/, [])
+
+    // On Windows, CMake uses Visual Studio unless told otherwise, and that cannot build for Linux.
+    // Visual Studio's CMake component includes Ninja, which can.
+    def generator = []
+    def missing = compiler ? null : 'no ARM64 Linux compiler'
+    if (compiler && hostOs == 'windows') {
+        def programs = [System.getenv('ProgramFiles'), System.getenv('ProgramFiles(x86)')].findAll()
+        def visualStudio = programs.collectMany { new File(it, 'Microsoft Visual Studio').listFiles()?.toList() ?: [] }
+                .collectMany { it.listFiles()?.toList() ?: [] }
+                .collect { new File(it, 'Common7/IDE/CommonExtensions/Microsoft/CMake/Ninja') }
+        def ninja = find(/ninja\.exe/, visualStudio)
+        if (ninja) {
+            generator = ['-G', 'Ninja', "-DCMAKE_MAKE_PROGRAM=${ninja.path.replace('\\', '/')}"]
+        } else {
+            missing = 'no Ninja'
+        }
+    }
+
+    if (missing) {
+        logger.warn("Leaving out linux-arm64 (Systemcore): ${missing} found, see README.md.")
+    } else {
+        // CMake reads a backslash as an escape, so give it forward slashes.
+        def cxx = compiler.path.replace('\\', '/')
+        platforms['linux-arm64'] = (generator + [
+            "-DCMAKE_TOOLCHAIN_FILE=${repo.path.replace('\\', '/')}/cmake/linux-arm64.toolchain.cmake",
+            "-DCMAKE_CXX_COMPILER=${cxx}",
+            "-DCMAKE_C_COMPILER=${cxx.replaceFirst(/g\+\+(\.exe)?$/, 'gcc$1')}"])*.toString()
     }
 }
 platforms.keySet().removeIf(isPrebuilt)
@@ -122,6 +152,9 @@ checkstyle {
 
 test {
     useJUnitPlatform()
+
+    // Java 24 and later warn about loading a native library without this. WPILib also sets it.
+    jvmArgs '--enable-native-access=ALL-UNNAMED'
 
     // A system property only tracks the path, so also rerun the tests when a robot file changes.
     def robots = new File(repo, 'core/tests/robots')
